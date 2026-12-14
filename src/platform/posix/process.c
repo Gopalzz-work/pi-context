@@ -1,0 +1,33 @@
+#include "platform/platform.h"
+#include "paths.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static int pc_launch(int argc, char **argv)
+{
+    if (argc < 1 || (size_t)argc > SIZE_MAX / sizeof(char *) - 4) {
+        return 2;
+    }
+    char **args = calloc((size_t)argc + 4, sizeof(*args));
+    if (!args) {
+        return 2;
+    }
+    args[0] = PC_NODE;
+    args[1] = PC_CLI;
+    args[2] = "--extension";
+    args[3] = PC_BRIDGE;
+    for (int i = 1; i < argc; ++i) {
+        args[(size_t)i + 3] = argv[i];
+    }
+    execv(PC_NODE, args);
+    free(args);
+    return pc_error("Cannot start Pi. Check the configured Node executable.\n");
+}
+
+int main(int argc, char **argv)
+{
+    const int status = pc_preflight();
+    return status == 0 ? pc_launch(argc, argv) : status;
+}
