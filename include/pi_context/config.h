@@ -11,7 +11,7 @@ typedef enum {
 } pc_value;
 typedef enum {
     PC_PERSONAL, PC_PERSONAL_DEFAULT, PC_SHARED, PC_SHARED_DEFAULT,
-    PC_NATIVE_PROJECT, PC_GLOBAL, PC_DEFAULT
+    PC_NATIVE_PROJECT, PC_GLOBAL, PC_DEFAULT, PC_UNRESOLVED
 } pc_layer;
 typedef struct { pc_value value; pc_layer layer; } pc_winner;
 typedef struct { pc_winner state, exposure, startup; } pc_decision;

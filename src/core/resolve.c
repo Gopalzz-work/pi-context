@@ -48,13 +48,13 @@ const char *pc_value_name(pc_value value)
 const char *pc_layer_name(pc_layer layer)
 {
     const char *const names[] = {"personal", "personal default", "shared", "shared default",
-                                 "native project", "global", "Pi default"};
+                                 "native project", "global", "Pi default", "native unresolved"};
     return names[layer];
 }
 
 static void consider(pc_winner *winner, pc_value value, pc_layer layer)
 {
-    if (winner->value == PC_INHERIT) {
+    if (winner->value == PC_INHERIT && value != PC_INHERIT) {
         winner->value = value;
         winner->layer = layer;
     }
@@ -70,7 +70,8 @@ bool pc_resolve(const pc_layers *layers, const char *id, pc_decision *result)
         pc_lookup(layers->shared, id, false), pc_lookup(layers->shared, id, true),
         layers->project, layers->global, layers->defaults,
     };
-    *result = (pc_decision){0};
+    const pc_winner inherited = {PC_INHERIT, PC_UNRESOLVED};
+    *result = (pc_decision){inherited, inherited, inherited};
     for (pc_layer layer = PC_PERSONAL; layer <= PC_DEFAULT; ++layer) {
         consider(&result->state, choices[layer].state, layer);
         consider(&result->exposure, choices[layer].exposure, layer);
