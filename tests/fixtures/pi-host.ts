@@ -1,3 +1,4 @@
+import { spawn, which } from 'bun';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -27,9 +28,9 @@ function createHost(root: string, wire: ReturnType<typeof provider>) {
     TZ: 'UTC', NO_COLOR: '1',
   };
   async function run(args: string[], directory = cwd) {
-    const node = Bun.which('node');
+    const node = which('node');
     if (!node) throw Error('Install Node to run the Pi probes');
-    const proc = Bun.spawn([node, '--import', pathToFileURL(fixture('clock.mjs')).href, ...args], {
+    const proc = spawn([node, '--import', pathToFileURL(fixture('clock.mjs')).href, ...args], {
       cwd: directory, env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
     });
     const timeout = setTimeout(() => proc.kill(), 15_000);
@@ -54,7 +55,7 @@ function createHost(root: string, wire: ReturnType<typeof provider>) {
     if (bridge ? readFileSync(marker, 'utf8') !== '111' : existsSync(marker)) throw Error('Unexpected bridge loads');
     return wire.requests.slice();
   }
-  return { root, cwd, agent, wire, run, replay, cli: join(pkg, manifest.bin.pi) };
+  return { root, cwd, agent, env, wire, run, replay, cli: join(pkg, manifest.bin.pi) };
 }
 
 export async function withHost(test: (host: ReturnType<typeof createHost>) => Promise<void>) {
