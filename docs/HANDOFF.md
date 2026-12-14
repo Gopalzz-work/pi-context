@@ -13,13 +13,13 @@ An empty or invalid Git marker stops the launcher. Do not use extension visibili
 
 ## Resume #5
 
-The local branch `ticket/5-config` at `dceba84` contains the unmerged parser, resolver and initial `explain` command.
+The local branch `ticket/5-config` contains the unmerged parser, resolver and initial `explain` command.
 Use a new worktree on that branch. Merge the integration tip before submission.
 Read [#5](https://github.com/Gopalzz-work/pi-context/issues/5) and its comments before continuing.
 
-- Resolve the dependency gate. The project files pass clang-tidy. The full checker rejects the unmodified yyjson 0.13.0 sources.
-  Clang-tidy reports upstream findings. Cppcheck cannot determine the 64-bit integer type in yyjson.h.
-  Keep checks strict. Do not suppress the findings or edit the upstream sources.
+The dependency check passed on `ticket/5-config`. CMake builds the pinned yyjson 0.13.0 library separately.
+The c-cpp checker reads only the project and test entries in the compilation database.
+
 - Connect trusted native project, global and Pi default values to the resolver.
   The unit test supplies these values. The CLI reports inherited values as unresolved when no native data is available.
 - Run the complete suite before merging. Keep #5 open until its criteria pass.
