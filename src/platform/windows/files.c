@@ -2,6 +2,71 @@
 #include "paths.h"
 #include <windows.h>
 
+static pc_status env_path(const wchar_t *key, char path[PC_PATH])
+{
+    wchar_t wide[PC_PATH];
+    path[0] = '\0';
+    SetLastError(ERROR_SUCCESS);
+    const DWORD n = GetEnvironmentVariableW(key, wide, PC_PATH);
+    if (n == 0) {
+        const DWORD error = GetLastError();
+        return error == ERROR_ENVVAR_NOT_FOUND || error == ERROR_SUCCESS ? PC_OK : PC_PATH_ERROR;
+    }
+    if (n >= PC_PATH || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1,
+                                              path, PC_PATH, NULL, NULL)) return PC_PATH_ERROR;
+    for (size_t i = 0; path[i]; ++i) {
+        if (path[i] == '\\') path[i] = '/';
+    }
+    return PC_OK;
+}
+
+pc_status pc_agent_dir(char path[PC_PATH])
+{
+    if (env_path(L"PI_CODING_AGENT_DIR", path) != PC_OK) return PC_PATH_ERROR;
+    if (*path && *path != '~') return PC_OK;
+    char home[PC_PATH];
+    if (env_path(L"USERPROFILE", home) != PC_OK || !*home) return PC_PATH_ERROR;
+    char expanded[PC_PATH];
+    if (*path && path[1] != '/') return PC_PATH_ERROR;
+    if (!pc_join(expanded, home, *path ? path + 2 : ".pi/agent")) return PC_PATH_ERROR;
+    for (size_t i = 0; i < PC_PATH; ++i) {
+        path[i] = expanded[i];
+        if (!path[i]) return PC_OK;
+    }
+    return PC_PATH_ERROR;
+}
+
+pc_status pc_canonical_cwd(char path[PC_PATH])
+{
+    /* Pi uses Node realpathSync, not realpathSync.native. Keep 8.3 names.
+     * Refuse redirected ancestors rather than guessing a trust key for a junction. */
+    if (pc_cwd(path) != PC_OK) return PC_PATH_ERROR;
+    for (size_t i = 0; path[i]; ++i) {
+        if (path[i] == '/') {
+            path[i] = '\0';
+            if (i > 2 && pc_inspect(path) != PC_DIRECTORY) return PC_PATH_ERROR;
+            path[i] = '\\';
+        }
+    }
+    return pc_inspect(path) == PC_DIRECTORY ? PC_OK : PC_PATH_ERROR;
+}
+
+size_t pc_ancestor_rank(const char *key, const char *cwd)
+{
+    wchar_t parent[PC_PATH];
+    wchar_t current[PC_PATH];
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key, -1, parent, PC_PATH);
+    const int m = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cwd, -1, current, PC_PATH);
+    if (n < 4 || !m) return 0;
+    for (int i = 0; i < n; ++i) {
+        if (parent[i] == L'/') parent[i] = L'\\';
+    }
+    int end = n - 1;
+    while (end > 3 && parent[end - 1] == L'\\') --end;
+    if (end >= m || (end != 3 && current[end] && current[end] != L'\\')) return 0;
+    return CompareStringOrdinal(parent, end, current, end, TRUE) == CSTR_EQUAL ? (size_t)end : 0;
+}
+
 pc_kind pc_inspect(const char *path)
 {
     wchar_t wide[PC_PATH];

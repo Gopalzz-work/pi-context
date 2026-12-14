@@ -14,6 +14,10 @@ typedef enum { PC_ABSENT, PC_DIRECTORY, PC_FILE, PC_INVALID } pc_kind;
 bool pc_git_valid(const char *directory);
 pc_kind pc_inspect(const char *path);
 pc_status pc_cwd(char path[PC_PATH]);
+pc_status pc_agent_dir(char path[PC_PATH]);
+pc_status pc_canonical_cwd(char path[PC_PATH]);
+/* Return the length of a matching canonical ancestor, or zero. */
+size_t pc_ancestor_rank(const char *key, const char *cwd);
 /* Return -1 to start Pi. Other values are final CLI exit codes. */
 int pc_dispatch(int argc, const char *command, const char *target);
 pc_status pc_read(const char *path, char *buffer, size_t capacity, size_t *length);

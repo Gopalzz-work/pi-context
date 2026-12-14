@@ -1,10 +1,39 @@
 #include "../platform.h"
 #include "paths.h"
 #include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+pc_status pc_agent_dir(char path[PC_PATH])
+{
+    const char *dir = getenv("PI_CODING_AGENT_DIR");
+    if (dir && *dir && *dir != '~') {
+        const size_t n = strlen(dir);
+        if (n >= PC_PATH) return PC_PATH_ERROR;
+        for (size_t i = 0; i <= n; ++i) path[i] = dir[i];
+        return PC_OK;
+    }
+    const char *home = getenv("HOME");
+    if (!home || !*home || (dir && *dir && dir[1] != '/')) return PC_PATH_ERROR;
+    return pc_join(path, home, dir && *dir ? dir + 2 : ".pi/agent") ? PC_OK : PC_PATH_ERROR;
+}
+
+pc_status pc_canonical_cwd(char path[PC_PATH])
+{
+    return pc_cwd(path);
+}
+
+size_t pc_ancestor_rank(const char *key, const char *cwd)
+{
+    size_t n = strlen(key);
+    while (n > 1 && key[n - 1] == '/') --n;
+    if (!n || *key != '/' || strncmp(key, cwd, n) != 0) return 0;
+    return n == 1 || cwd[n] == '\0' || cwd[n] == '/' ? n : 0;
+}
 
 pc_kind pc_inspect(const char *path)
 {

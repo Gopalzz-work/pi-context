@@ -1,5 +1,5 @@
 #include "internal.h"
-#include <yyjson.h>
+#include "json.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,7 +25,7 @@ static const char *text(yyjson_val *value)
 }
 
 /* Iterate before lookup. yyjson retains duplicate members, including escaped spellings. */
-static pc_problem object(yyjson_val *obj, size_t limit)
+pc_problem pc_json_object(yyjson_val *obj, size_t limit)
 {
     if (!yyjson_is_obj(obj)) return PC_BAD_FIELD;
     if (yyjson_obj_size(obj) > limit) return PC_TOO_LARGE;
@@ -55,7 +55,7 @@ static bool read_value(yyjson_val *entry, pc_value low, pc_value *out, pc_value 
 
 static pc_problem choice(yyjson_val *obj, pc_rule *rule)
 {
-    const pc_problem status = object(obj, 3);
+    const pc_problem status = pc_json_object(obj, 3);
     if (status != PC_VALID) return status;
     if (!yyjson_obj_size(obj)) return PC_BAD_CHOICE;
     const bool server = strncmp(rule->key, "server", 6) == 0;
@@ -81,7 +81,7 @@ static pc_problem choice(yyjson_val *obj, pc_rule *rule)
 
 static pc_problem group(pc_config *config, yyjson_val *obj, bool category)
 {
-    const pc_problem status = object(obj, RULE_LIMIT - config->count);
+    const pc_problem status = pc_json_object(obj, RULE_LIMIT - config->count);
     if (status != PC_VALID) return status;
     yyjson_obj_iter iter = yyjson_obj_iter_with(obj);
     yyjson_val *key = NULL;
@@ -98,7 +98,7 @@ static pc_problem group(pc_config *config, yyjson_val *obj, bool category)
 static pc_problem validate(pc_config *config)
 {
     yyjson_val *root = yyjson_doc_get_root(config->doc);
-    const pc_problem status = object(root, 3);
+    const pc_problem status = pc_json_object(root, 3);
     if (status != PC_VALID) return status;
     yyjson_val *version = yyjson_obj_get(root, "version");
     if (!yyjson_is_uint(version) || yyjson_get_uint(version) != 1) return PC_BAD_VERSION;

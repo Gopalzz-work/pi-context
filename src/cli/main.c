@@ -1,4 +1,5 @@
 #include "../platform/platform.h"
+#include "../config/native.h"
 #include "../../include/pi_context/config.h"
 #include "paths.h"
 #include <stdio.h>
@@ -35,10 +36,14 @@ static int load(const pc_project *project, bool personal, pc_config **out)
 
 static int explain(const pc_layers *layers, const char *target)
 {
+    pc_layers inputs = *layers;
+    if (pc_native_choices(target, &inputs) != PC_VALID) {
+        return pc_error("Cannot read native settings. Check the agent directory and native JSON files.\n");
+    }
     pc_decision d;
-    if (!pc_resolve(layers, target, &d)) return pc_error("Specify a qualified kind:source:name ID.\n");
+    if (!pc_resolve(&inputs, target, &d)) return pc_error("Specify a qualified kind:source:name ID.\n");
     return printf("%s\nstate: %s (%s)\nexposure: %s (%s)\nstartup: %s (%s)\n"
-                  "Project choices only. Pi resolves inherited values.\n", target,
+                  "Offline selection only. Native tool defaults describe initial activation, not execution restrictions.\n", target,
                   pc_value_name(d.state.value), pc_layer_name(d.state.layer),
                   pc_value_name(d.exposure.value), pc_layer_name(d.exposure.layer),
                   pc_value_name(d.startup.value), pc_layer_name(d.startup.layer)) < 0 ? 3 : 0;

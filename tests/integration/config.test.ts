@@ -1,10 +1,95 @@
 import { spawn } from 'bun';
 import { expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { withHost } from '../fixtures/pi-host.ts';
 
 const exe = resolve(import.meta.dir, '../../build/dev', process.platform === 'win32' ? 'pi-context.exe' : 'pi-context');
+
+test('native tool defaults and global choices agree with Pi without modifying settings', async () => {
+  await withHost(async ({ root, cwd, agent, env, wire, run, cli }) => {
+    const settings = join(agent, 'settings.json');
+    async function check(layer: string, active: boolean) {
+      const report = spawn([exe, 'explain', 'tool:builtin:read'], { cwd, env, stdout: 'pipe', stderr: 'ignore' });
+      const out = await report.stdout.text();
+      expect(await report.exited).toBe(0);
+      expect(out).toContain(`state: ${active ? 'enabled' : 'disabled'} (${layer})`);
+      const before = wire.requests.length;
+      await run([cli, '--no-session', '-p', '--model', 'offline/probe', 'test']);
+      expect(wire.requests.length).toBe(before + 1);
+      const request = wire.requests.at(-1);
+      if (!request) throw Error('Missing native control');
+      expect(JSON.stringify(request.tools).includes('"name":"read"')).toBe(active);
+    }
+    await check('Pi default', true);
+    const global = JSON.stringify({ defaultTools: ['-read'] });
+    writeFileSync(settings, global);
+    await check('global', false);
+    const project = join(cwd, '.pi');
+    mkdirSync(project);
+    const overrides = JSON.stringify({ defaultTools: ['+read'] });
+    writeFileSync(join(project, 'settings.json'), overrides);
+    const trust = join(agent, 'trust.json');
+    await check('global', false);
+    expect(existsSync(trust)).toBe(false);
+    const expanded = realpathSync.native(root);
+    if (process.platform === 'win32' && expanded.toLowerCase() !== root.toLowerCase()) {
+      writeFileSync(trust, JSON.stringify({ [expanded]: true }));
+      await check('global', false);
+    }
+    writeFileSync(trust, JSON.stringify({ [root]: true }));
+    await check('native project', true);
+    const denied = JSON.stringify({ [root]: true, [cwd]: false });
+    writeFileSync(trust, denied);
+    await check('global', false);
+    expect(readFileSync(trust, 'utf8')).toBe(denied);
+    expect(readFileSync(settings, 'utf8')).toBe(global);
+    expect(readFileSync(join(project, 'settings.json'), 'utf8')).toBe(overrides);
+  });
+}, 90_000);
+
+test('trusted native values remain below every context layer and ambiguous data stops the report', async () => {
+  await withHost(async ({ cwd, agent, env, wire }) => {
+    const dir = join(cwd, '.pi');
+    mkdirSync(dir);
+    const native = join(dir, 'settings.json');
+    const global = join(agent, 'settings.json');
+    const trust = join(agent, 'trust.json');
+    const id = 'tool:builtin:read';
+    async function report(expected: string) {
+      const child = spawn([exe, 'explain', id], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+      const [code, out, error] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
+      expect(code).toBe(expected ? 0 : 2);
+      if (expected) expect(out).toContain(`state: ${expected}`);
+      expect(error.includes('sensitive')).toBe(false);
+    }
+    writeFileSync(global, JSON.stringify({ defaultTools: ['bash'], defaultProjectTrust: 'always' }));
+    writeFileSync(native, JSON.stringify({ defaultTools: ['+grep'] }));
+    await report('disabled (global)');
+    writeFileSync(native, JSON.stringify({ defaultTools: ['read', '-read', '+read'] }));
+    await report('enabled (native project)');
+    expect(existsSync(trust)).toBe(false);
+    const enabled = { state: 'enabled' };
+    const disabled = { state: 'disabled' };
+    const inherit = { state: 'inherit' };
+    function save(file: string, tool: typeof enabled, choice: typeof enabled) {
+      writeFileSync(join(dir, file), JSON.stringify({ version: 1, defaults: { tool }, resources: { [id]: choice } }));
+    }
+    save('context.json', disabled, inherit);
+    await report('disabled (shared default)');
+    save('context.json', disabled, enabled);
+    await report('enabled (shared)');
+    save('context.local.json', disabled, inherit);
+    await report('disabled (personal default)');
+    save('context.local.json', disabled, enabled);
+    await report('enabled (personal)');
+    writeFileSync(native, '{"defaultTools":["sensitive"],"defaultTools":["read"]}');
+    await report('');
+    writeFileSync(trust, JSON.stringify({ [cwd]: false }));
+    await report('enabled (personal)');
+    expect(wire.requests.length).toBe(0);
+  });
+}, 30_000);
 
 test('inspect layered choices without executing them, never launch with unsupported restrictions', async () => {
   await withHost(async ({ cwd, env, wire }) => {
