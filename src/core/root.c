@@ -76,6 +76,9 @@ pc_status pc_find_root(const char *cwd, pc_project *result)
             return PC_IO_ERROR;
         }
         if (git == PC_DIRECTORY || git == PC_FILE) {
+            if (!pc_git_valid(dir.path)) {
+                return PC_IO_ERROR;
+            }
             dir.git = true;
             *result = dir;
             return choices(result);

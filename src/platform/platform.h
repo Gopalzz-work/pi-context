@@ -10,6 +10,7 @@ extern const char pc_bridge[];
 
 typedef enum { PC_ABSENT, PC_DIRECTORY, PC_FILE, PC_INVALID } pc_kind;
 /* Paths and arguments belong to the caller. Nothing is retained. */
+bool pc_git_valid(const char *directory);
 pc_kind pc_inspect(const char *path);
 pc_status pc_cwd(char path[PC_PATH]);
 int pc_preflight(void);

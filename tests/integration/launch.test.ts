@@ -19,12 +19,19 @@ test('Git outranks a closer non-Git file, and nested trees stop the search', asy
       expect(await proc.exited).toBe(status);
     }
     await check(2);
-    mkdirSync(join(cwd, '.git'));
+    async function init(path: string) {
+      const git = which('git');
+      if (!git) throw Error('Git is required');
+      expect(await spawn([git, 'init', '-q'], { cwd: path, env }).exited).toBe(0);
+    }
+    await init(cwd);
     await check(0);
     mkdirSync(join(cwd, '.pi'));
     writeFileSync(join(cwd, '.pi', 'context.json'), '{"version":42}');
     await check(2);
     mkdirSync(join(leaf, '.git'));
+    await check(2);
+    await init(leaf);
     await check(0);
     expect(wire.requests.length).toBe(0);
     expect(existsSync(join(leaf, '.pi'))).toBe(false);
@@ -58,3 +65,21 @@ test('managed launches retain native arguments, trust and resume in separate pro
     for (const name of ['context.json', 'context.local.json']) expect(existsSync(join(project, name))).toBe(false);
   })));
 }, 100_000);
+
+test('only the managed CLI registers the management command', async () => {
+  await withHost(async ({ cwd, cli, env }) => {
+    const node = which('node');
+    if (!node) throw Error('Node is required');
+    for (const command of [[node, cli], [launcher]]) {
+      const rpc = spawn([...command, '--mode', 'rpc', '--no-session', '--no-approve', '--model', 'offline/probe'], {
+        cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
+      });
+      rpc.stdin.write('{"type":"get_commands"}\n');
+      rpc.stdin.end();
+      const output = await rpc.stdout.text();
+      expect(await rpc.exited).toBe(0);
+      expect(output.includes('get_commands')).toBe(true);
+      expect(output.includes('Inspect project resource choices')).toBe(command[0] === launcher);
+    }
+  });
+}, 45_000);
