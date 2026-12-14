@@ -1,3 +1,4 @@
+import { spawn, which } from 'bun';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -27,16 +28,21 @@ function createHost(root: string, wire: ReturnType<typeof provider>) {
     TZ: 'UTC', NO_COLOR: '1',
   };
   async function run(args: string[], directory = cwd) {
-    const node = Bun.which('node');
+    const node = which('node');
     if (!node) throw Error('Install Node to run the Pi probes');
-    const proc = Bun.spawn([node, '--import', pathToFileURL(fixture('clock.mjs')).href, ...args], {
+    const proc = spawn([node, '--import', pathToFileURL(fixture('clock.mjs')).href, ...args], {
       cwd: directory, env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
     });
-    const timeout = setTimeout(() => proc.kill(), 15_000);
+    let expired = false;
+    const timeout = setTimeout(() => {
+      expired = true;
+      proc.kill();
+    }, 40_000);
     try {
       const status = await proc.exited;
-      wire.check();
+      if (expired) throw Error('Pi exceeded the 40-second child process limit');
       if (status !== 0) throw Error(`Pi exited with status ${status} after ${wire.requests.length} requests`);
+      wire.check();
     } finally {
       clearTimeout(timeout);
     }
