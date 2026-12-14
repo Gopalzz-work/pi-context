@@ -51,17 +51,17 @@ pc_status pc_canonical_cwd(char path[PC_PATH])
     return pc_inspect(path) == PC_DIRECTORY ? PC_OK : PC_PATH_ERROR;
 }
 
-size_t pc_ancestor_rank(const char *key, const char *cwd)
+size_t pc_ancestor_rank(const char *key, const pc_trust_path *directory)
 {
+    const char *cwd = directory->path;
+    wchar_t input[PC_PATH];
     wchar_t parent[PC_PATH];
     wchar_t current[PC_PATH];
-    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, key, -1, parent, PC_PATH);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, *key ? key : ".", -1, input, PC_PATH)) return PC_PATH;
+    const DWORD n = GetFullPathNameW(input, PC_PATH, parent, NULL);
     const int m = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cwd, -1, current, PC_PATH);
-    if (n < 4 || !m) return 0;
-    for (int i = 0; i < n; ++i) {
-        if (parent[i] == L'/') parent[i] = L'\\';
-    }
-    int end = n - 1;
+    if (n < 3 || n >= PC_PATH || !m) return PC_PATH;
+    int end = (int)n;
     while (end > 3 && parent[end - 1] == L'\\') --end;
     if (end >= m || (end != 3 && current[end] && current[end] != L'\\')) return 0;
     return CompareStringOrdinal(parent, end, current, end, TRUE) == CSTR_EQUAL ? (size_t)end : 0;

@@ -1,7 +1,7 @@
 import { spawn } from 'bun';
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, realpathSync, writeFileSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { withHost } from '../fixtures/pi-host.ts';
 
 const exe = resolve(import.meta.dir, '../../build/dev', process.platform === 'win32' ? 'pi-context.exe' : 'pi-context');
@@ -47,6 +47,23 @@ test('native tool defaults and global choices agree with Pi without modifying se
     expect(readFileSync(join(project, 'settings.json'), 'utf8')).toBe(overrides);
   });
 }, 90_000);
+
+for (const duplicate of [false, true]) {
+  test(duplicate ? 'a modifier removes only one duplicate tool' : 'nearest denial wins after path normalization', async () => {
+    await withHost(async ({ root, cwd, agent, env, cli, run, wire }) => {
+      mkdirSync(join(cwd, '.pi'));
+      writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultTools: duplicate ? ['read', 'read', 'write'] : ['write'] }));
+      writeFileSync(join(cwd, '.pi/settings.json'), JSON.stringify({ defaultTools: [duplicate ? '-read' : '+read'] }));
+      writeFileSync(join(agent, 'trust.json'), JSON.stringify({ [root]: true, [`${cwd}${sep}.`]: duplicate }));
+      await run([cli, '--no-session', '-p', '--model', 'offline/probe', 'test']);
+      expect(JSON.stringify(wire.requests[0].tools).includes('"name":"read"')).toBe(duplicate);
+      const command = spawn([exe, 'explain', 'tool:builtin:read'], { cwd, env, stdout: 'pipe', stderr: 'ignore' });
+      const out = await command.stdout.text();
+      expect(await command.exited).toBe(0);
+      expect(out).toContain(duplicate ? 'state: enabled' : 'state: disabled (global)');
+    });
+  }, 50_000);
+}
 
 test('trusted native values remain below every context layer and ambiguous data stops the report', async () => {
   await withHost(async ({ cwd, agent, env, wire }) => {

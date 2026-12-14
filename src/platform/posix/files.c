@@ -27,11 +27,31 @@ pc_status pc_canonical_cwd(char path[PC_PATH])
     return pc_cwd(path);
 }
 
-size_t pc_ancestor_rank(const char *key, const char *cwd)
+size_t pc_ancestor_rank(const char *key, const pc_trust_path *directory)
 {
-    size_t n = strlen(key);
-    while (n > 1 && key[n - 1] == '/') --n;
-    if (!n || *key != '/' || strncmp(key, cwd, n) != 0) return 0;
+    const char *cwd = directory->path;
+    /* Resolve saved keys lexically like node:path.resolve, without following links. */
+    char path[PC_PATH] = "/";
+    size_t n = 1;
+    if (*key != '/') {
+        n = strlen(cwd);
+        for (size_t i = 0; i < n; ++i) path[i] = cwd[i];
+    }
+    while (*key) {
+        key += strspn(key, "/");
+        const size_t len = strcspn(key, "/");
+        if (len == 0) break;
+        if (len == 2 && key[0] == '.' && key[1] == '.') {
+            while (n > 1 && path[n - 1] != '/') --n;
+            if (n > 1) --n;
+        } else if (!(len == 1 && key[0] == '.')) {
+            if (n >= PC_PATH - 1 || len >= PC_PATH - n - 1) return PC_PATH;
+            if (n > 1) path[n++] = '/';
+            for (size_t i = 0; i < len; ++i) path[n++] = key[i];
+        }
+        key += len;
+    }
+    if (strncmp(path, cwd, n) != 0) return 0;
     return n == 1 || cwd[n] == '\0' || cwd[n] == '/' ? n : 0;
 }
 

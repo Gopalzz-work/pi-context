@@ -39,43 +39,53 @@ static pc_value builtin_default(const char *name)
     return PC_INHERIT;
 }
 
-/* Pi 1.10.0 applies all modifiers in order after the plain selection. */
+/* Pi selects plain names first. A -name modifier removes just one copy. */
 typedef struct {
-    bool present;
-    size_t plain, modifiers, matches;
-    pc_value change;
+    yyjson_val *entries;
+    size_t plain, matches;
+    bool modifies;
 } selection;
 
 static pc_problem tools(yyjson_doc *settings, const char *name, selection *list)
 {
-    yyjson_val *entries = yyjson_obj_get(yyjson_doc_get_root(settings), "defaultTools");
-    if (!entries) return PC_VALID;
-    if (!yyjson_is_arr(entries)) return PC_BAD_FIELD;
-    list->present = true;
-    yyjson_arr_iter iter = yyjson_arr_iter_with(entries);
+    list->entries = yyjson_obj_get(yyjson_doc_get_root(settings), "defaultTools");
+    if (!list->entries) return PC_VALID;
+    if (!yyjson_is_arr(list->entries)) return PC_BAD_FIELD;
+    yyjson_arr_iter iter = yyjson_arr_iter_with(list->entries);
     yyjson_val *entry = NULL;
     while ((entry = yyjson_arr_iter_next(&iter)) != NULL) {
         const char *s = yyjson_get_str(entry);
         if (!s || strlen(s) != yyjson_get_len(entry)) return PC_BAD_FIELD;
-        if (s[0] == '+' || s[0] == '-') {
-            ++list->modifiers;
-            if (strcmp(s + 1, name) == 0) list->change = s[0] == '+' ? PC_ENABLED : PC_DISABLED;
+        if (*s == '+' || *s == '-') {
+            if (strcmp(s + 1, name) == 0) list->modifies = true;
         } else {
             ++list->plain;
             if (strcmp(s, name) == 0) ++list->matches;
         }
     }
-    if (list->change == PC_INHERIT && (list->plain || !list->modifiers)) {
-        list->change = list->matches ? PC_ENABLED : PC_DISABLED;
-    }
     return PC_VALID;
+}
+
+static size_t apply_modifiers(const selection *list, size_t inherited, const char *name)
+{
+    size_t copies = list->plain ? list->matches : inherited;
+    if (!list->modifies) return copies;
+    yyjson_arr_iter iter = yyjson_arr_iter_with(list->entries);
+    yyjson_val *entry = NULL;
+    while ((entry = yyjson_arr_iter_next(&iter)) != NULL) {
+        const char *s = yyjson_get_str(entry);
+        if (!s || !*s || strcmp(s + 1, name) != 0) continue;
+        if (*s == '+' && !copies) ++copies;
+        if (*s == '-' && copies) --copies;
+    }
+    return copies;
 }
 
 static pc_problem saved_trust(yyjson_doc *store, bool *trusted)
 {
     if (!store) return PC_VALID;
-    char cwd[PC_PATH];
-    if (pc_canonical_cwd(cwd) != PC_OK) return PC_UNREADABLE;
+    pc_trust_path cwd;
+    if (pc_canonical_cwd(cwd.path) != PC_OK) return PC_UNREADABLE;
     size_t nearest = 0;
     yyjson_obj_iter iter = yyjson_obj_iter_with(yyjson_doc_get_root(store));
     yyjson_val *key = NULL;
@@ -84,7 +94,8 @@ static pc_problem saved_trust(yyjson_doc *store, bool *trusted)
         if (yyjson_is_null(value)) continue;
         const char *path = yyjson_get_str(key);
         if (!path || strlen(path) != yyjson_get_len(key) || !yyjson_is_bool(value)) return PC_BAD_FIELD;
-        const size_t rank = pc_ancestor_rank(path, cwd);
+        const size_t rank = pc_ancestor_rank(path, &cwd);
+        if (rank == PC_PATH) return PC_BAD_FIELD;
         if (rank > nearest) {
             *trusted = yyjson_get_bool(value);
             nearest = rank;
@@ -119,13 +130,23 @@ static pc_problem apply_tools(pc_layers *layers, const char *name, yyjson_doc *g
     pc_problem status = tools(global, name, &base);
     if (status == PC_VALID) status = tools(project, name, &local);
     if (status != PC_VALID) return status;
-    /* Pi concatenates modifier-only arrays (including []) before it selects defaults. */
-    if (base.present && local.present && !local.plain) {
-        if (!local.modifiers) local.change = PC_INHERIT;
-        else if (!base.plain && !base.modifiers) base.change = PC_INHERIT;
+    /* A project list of only modifiers (including []) appends to a global array.
+     * An empty merged array selects nothing. A nonempty modifier list starts
+     * with Pi defaults if neither layer supplied a plain tool name. */
+    const bool empty_base = base.entries && !yyjson_arr_size(base.entries);
+    const bool empty_local = local.entries && !yyjson_arr_size(local.entries);
+    size_t copies = layers->defaults.state == PC_ENABLED ? 1U : 0U;
+    if (empty_base && (!local.entries || empty_local)) {
+        layers->global.state = PC_DISABLED;
+    } else if (base.plain || base.modifies) {
+        copies = apply_modifiers(&base, copies, name);
+        layers->global.state = copies ? PC_ENABLED : PC_DISABLED;
     }
-    layers->global.state = base.change;
-    layers->project.state = local.change;
+    if (empty_local && !base.entries) {
+        layers->project.state = PC_DISABLED;
+    } else if (local.plain || local.modifies) {
+        layers->project.state = apply_modifiers(&local, copies, name) ? PC_ENABLED : PC_DISABLED;
+    }
     return PC_VALID;
 }
 
