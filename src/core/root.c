@@ -14,20 +14,25 @@ static bool copy_path(char path[PC_PATH], size_t pos, const char *text)
     return true;
 }
 
-static pc_kind child(const char *dir, const char *name)
+bool pc_join(char path[PC_PATH], const char *dir, const char *name)
 {
-    char path[PC_PATH];
     if (!copy_path(path, 0, dir)) {
-        return PC_INVALID;
+        return false;
     }
     size_t n = strlen(dir);
     if (n && path[n - 1] != '/') {
         if (n >= PC_PATH - 1) {
-            return PC_INVALID;
+            return false;
         }
         path[n++] = '/';
     }
-    return copy_path(path, n, name) ? pc_inspect(path) : PC_INVALID;
+    return copy_path(path, n, name);
+}
+
+static pc_kind child(const char *dir, const char *name)
+{
+    char path[PC_PATH];
+    return pc_join(path, dir, name) ? pc_inspect(path) : PC_INVALID;
 }
 
 static pc_status choices(pc_project *project)

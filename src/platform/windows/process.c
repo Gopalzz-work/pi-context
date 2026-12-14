@@ -80,6 +80,16 @@ static int launch(int argc, wchar_t **argv)
 
 int wmain(int argc, wchar_t **argv)
 {
-    const int status = pc_preflight();
-    return status == 0 ? launch(argc, argv) : status;
+    char command[32] = {0};
+    char target[PC_PATH] = {0};
+    if (argc > 1 && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[1], -1,
+                                         command, (int)sizeof(command), NULL, NULL)) {
+        command[0] = '\0';
+    }
+    if (argc > 2 && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[2], -1,
+                                         target, PC_PATH, NULL, NULL)) {
+        target[0] = '\0';
+    }
+    const int status = pc_dispatch(argc, command, target);
+    return status < 0 ? launch(argc, argv) : status;
 }

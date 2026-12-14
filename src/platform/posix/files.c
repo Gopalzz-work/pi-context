@@ -18,6 +18,27 @@ pc_kind pc_inspect(const char *path)
     return S_ISREG(info.st_mode) ? PC_FILE : PC_INVALID;
 }
 
+pc_status pc_read(const char *path, char *buffer, size_t capacity, size_t *length)
+{
+    const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return PC_IO_ERROR;
+    struct stat info;
+    bool ok = fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
+    size_t used = 0;
+    while (ok && used < capacity) {
+        const ssize_t n = read(fd, buffer + used, capacity - used);
+        if (n == 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+        } else {
+            used += (size_t)n;
+        }
+    }
+    *length = used;
+    return close(fd) == 0 && ok ? PC_OK : PC_IO_ERROR;
+}
+
 bool pc_git_valid(const char *directory)
 {
     const pid_t pid = fork();

@@ -1,0 +1,161 @@
+#include "internal.h"
+#include <yyjson.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { RULE_LIMIT = 1024 };
+struct pc_config {
+    yyjson_doc *doc;
+    size_t count;
+    pc_rule rules[RULE_LIMIT];
+};
+
+const char *pc_problem_name(pc_problem problem)
+{
+    const char *const names[] = {"valid", "malformed JSON", "expected version 1", "unknown field",
+        "invalid resource ID", "invalid or conflicting choice", "duplicate key", "size limit exceeded",
+        "insufficient memory", "file read failed"};
+    return names[problem];
+}
+
+static const char *text(yyjson_val *value)
+{
+    const char *s = yyjson_get_str(value);
+    return s && strlen(s) == yyjson_get_len(value) ? s : NULL;
+}
+
+/* Iterate before lookup. yyjson retains duplicate members, including escaped spellings. */
+static pc_problem object(yyjson_val *obj, size_t limit)
+{
+    if (!yyjson_is_obj(obj)) return PC_BAD_FIELD;
+    if (yyjson_obj_size(obj) > limit) return PC_TOO_LARGE;
+    yyjson_obj_iter iter = yyjson_obj_iter_with(obj);
+    yyjson_val *key = NULL;
+    while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
+        const char *name = text(key);
+        if (!name) return PC_BAD_FIELD;
+        if (yyjson_obj_get(obj, name) != yyjson_obj_iter_get_val(key)) return PC_DUPLICATE;
+    }
+    return PC_VALID;
+}
+
+static bool read_value(yyjson_val *entry, pc_value low, pc_value *out, pc_value high)
+{
+    const char *value = text(entry);
+    if (!value) return false;
+    if (strcmp(value, "inherit") == 0) return true;
+    for (pc_value i = low; i <= high; ++i) {
+        if (strcmp(value, pc_value_name(i)) == 0) {
+            *out = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static pc_problem choice(yyjson_val *obj, pc_rule *rule)
+{
+    const pc_problem status = object(obj, 3);
+    if (status != PC_VALID) return status;
+    if (!yyjson_obj_size(obj)) return PC_BAD_CHOICE;
+    const bool server = strncmp(rule->key, "server", 6) == 0;
+    const bool tool = strncmp(rule->key, "tool", 4) == 0;
+    pc_choice *out = &rule->choice;
+    yyjson_obj_iter iter = yyjson_obj_iter_with(obj);
+    yyjson_val *key = NULL;
+    while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
+        yyjson_val *v = yyjson_obj_iter_get_val(key);
+        if (yyjson_equals_str(key, "state")) {
+            if (!read_value(v, PC_ENABLED, &out->state, PC_DISABLED)) return PC_BAD_CHOICE;
+        } else if (yyjson_equals_str(key, "exposure")) {
+            if (!(tool || server) || !read_value(v, PC_COMPACT, &out->exposure, PC_FULL)) return PC_BAD_CHOICE;
+        } else if (yyjson_equals_str(key, "startup")) {
+            if (!server || !read_value(v, PC_EAGER, &out->startup, PC_LAZY)) return PC_BAD_CHOICE;
+        } else {
+            return PC_BAD_FIELD;
+        }
+    }
+    return out->state == PC_DISABLED && (out->exposure != PC_INHERIT || out->startup != PC_INHERIT)
+        ? PC_BAD_CHOICE : PC_VALID;
+}
+
+static pc_problem group(pc_config *config, yyjson_val *obj, bool category)
+{
+    const pc_problem status = object(obj, RULE_LIMIT - config->count);
+    if (status != PC_VALID) return status;
+    yyjson_obj_iter iter = yyjson_obj_iter_with(obj);
+    yyjson_val *key = NULL;
+    while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
+        pc_rule *rule = &config->rules[config->count++];
+        rule->key = text(key);
+        if (!pc_valid_id(rule->key) || category != (strchr(rule->key, ':') == NULL)) return PC_BAD_ID;
+        const pc_problem error = choice(yyjson_obj_iter_get_val(key), rule);
+        if (error != PC_VALID) return error;
+    }
+    return PC_VALID;
+}
+
+static pc_problem validate(pc_config *config)
+{
+    yyjson_val *root = yyjson_doc_get_root(config->doc);
+    const pc_problem status = object(root, 3);
+    if (status != PC_VALID) return status;
+    yyjson_val *version = yyjson_obj_get(root, "version");
+    if (!yyjson_is_uint(version) || yyjson_get_uint(version) != 1) return PC_BAD_VERSION;
+    yyjson_obj_iter iter = yyjson_obj_iter_with(root);
+    yyjson_val *key = NULL;
+    while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
+        if (yyjson_equals_str(key, "version")) continue;
+        const bool category = yyjson_equals_str(key, "defaults");
+        if (!category && !yyjson_equals_str(key, "resources")) return PC_BAD_FIELD;
+        const pc_problem error = group(config, yyjson_obj_iter_get_val(key), category);
+        if (error != PC_VALID) return error;
+    }
+    return PC_VALID;
+}
+
+void pc_config_free(pc_config *config)
+{
+    if (config) {
+        yyjson_doc_free(config->doc);
+        free(config);
+    }
+}
+
+pc_problem pc_parse(const char *bytes, size_t size, pc_config **out)
+{
+    if (!out) return PC_BAD_JSON;
+    *out = NULL;
+    if (!bytes || !size) return PC_BAD_JSON;
+    if (size > PC_JSON_LIMIT) return PC_TOO_LARGE;
+    pc_config *config = calloc(1, sizeof(*config));
+    if (!config) return PC_NO_MEMORY;
+    config->doc = yyjson_read(bytes, size, YYJSON_READ_NOFLAG);
+    const pc_problem status = config->doc ? validate(config) : PC_BAD_JSON;
+    if (status != PC_VALID) {
+        pc_config_free(config);
+        return status;
+    }
+    *out = config;
+    return PC_VALID;
+}
+
+bool pc_has_choices(const pc_config *config)
+{
+    if (!config) return false;
+    for (size_t i = 0; i < config->count; ++i) {
+        const pc_choice c = config->rules[i].choice;
+        if (c.state != PC_INHERIT || c.exposure != PC_INHERIT || c.startup != PC_INHERIT) return true;
+    }
+    return false;
+}
+
+pc_choice pc_lookup(const pc_config *config, const char *id, bool category)
+{
+    const size_t n = category ? strcspn(id, ":") : strlen(id);
+    for (size_t i = 0; config && i < config->count; ++i) {
+        const pc_rule *rule = &config->rules[i];
+        if (strlen(rule->key) == n && strncmp(rule->key, id, n) == 0) return rule->choice;
+    }
+    return (pc_choice){0};
+}

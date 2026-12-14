@@ -28,6 +28,6 @@ static int pc_launch(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    const int status = pc_preflight();
-    return status == 0 ? pc_launch(argc, argv) : status;
+    const int status = pc_dispatch(argc, argc > 1 ? argv[1] : "", argc > 2 ? argv[2] : "");
+    return status < 0 ? pc_launch(argc, argv) : status;
 }

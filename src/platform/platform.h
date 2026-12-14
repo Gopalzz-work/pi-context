@@ -2,6 +2,7 @@
 #define PC_PLATFORM_H
 
 #include "../../include/pi_context/root.h"
+#include <stddef.h>
 
 /* Trusted paths fixed by CMake, never read from project settings. */
 extern const char pc_node[];
@@ -13,7 +14,10 @@ typedef enum { PC_ABSENT, PC_DIRECTORY, PC_FILE, PC_INVALID } pc_kind;
 bool pc_git_valid(const char *directory);
 pc_kind pc_inspect(const char *path);
 pc_status pc_cwd(char path[PC_PATH]);
-int pc_preflight(void);
+/* Return -1 to start Pi. Other values are final CLI exit codes. */
+int pc_dispatch(int argc, const char *command, const char *target);
+pc_status pc_read(const char *path, char *buffer, size_t capacity, size_t *length);
+bool pc_join(char out[PC_PATH], const char *directory, const char *child);
 int pc_error(const char *message);
 
 #endif
