@@ -3,6 +3,8 @@ project(pi_context LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+add_subdirectory(vendor)
+
 if(MSVC)
   add_compile_options(/W4 /WX /utf-8)
 else()
