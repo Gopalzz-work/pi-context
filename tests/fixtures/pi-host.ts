@@ -33,11 +33,16 @@ function createHost(root: string, wire: ReturnType<typeof provider>) {
     const proc = spawn([node, '--import', pathToFileURL(fixture('clock.mjs')).href, ...args], {
       cwd: directory, env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
     });
-    const timeout = setTimeout(() => proc.kill(), 15_000);
+    let expired = false;
+    const timeout = setTimeout(() => {
+      expired = true;
+      proc.kill();
+    }, 40_000);
     try {
       const status = await proc.exited;
-      wire.check();
+      if (expired) throw Error('Pi exceeded the 40-second child process limit');
       if (status !== 0) throw Error(`Pi exited with status ${status} after ${wire.requests.length} requests`);
+      wire.check();
     } finally {
       clearTimeout(timeout);
     }

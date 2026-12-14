@@ -34,3 +34,26 @@ The test checks replay, not cache retention. Repeat with the launcher before rel
 
 These are controls, not a managed launcher. Reject unsupported selections.
 Linux, individual MCP exclusions and the release matrix still need separate checks.
+
+## Exposure and startup (#3)
+
+Run `bun test tests/integration/exposure.test.ts`. Each case uses an in-memory
+`createMcpExtension({ loadConfig })` entry and a loopback MCP server.
+The inventory session sends no prompt. A separate session makes the model calls.
+
+| Selection | Initial request | Access | Startup |
+| --- | --- | --- | --- |
+| Disabled | No pulse tool | Direct, search and codemode attempts produce zero calls | No requests |
+| Full (direct) | Includes the amplitude schema | Direct call | Eager |
+| Deferred | No individual declaration | Tool search, then a direct call | Eager |
+| Codemode | No full schema or agreed summary | `api("sample")`, then a script call | Eager |
+| Compact probe | Fixed summary, no schema | Same details and call as codemode | Eager |
+
+The Compact probe supplies its own section. Native codemode alone is not Compact.
+Use the registered name in scripts. A server alias that works for lookup need not be callable.
+The skill probe found a description but not the skill body. Do not offer other skill modes.
+
+**Lazy is unavailable.** Pi connected and listed tools even in the inventory-only session for every enabled mode.
+This fails the first condition for lazy startup. Concurrent first use cannot establish a first connection after startup in these modes.
+Reject Lazy, including Full without local metadata. Do not connect early to satisfy it.
+These probes do not establish deterministic ordering for multiple asynchronous servers.
