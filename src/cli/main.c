@@ -1,5 +1,6 @@
 #include "../platform/platform.h"
 #include "../config/native.h"
+#include "../config/internal.h"
 #include "../../include/pi_context/config.h"
 #include "paths.h"
 #include <stdio.h>
@@ -15,6 +16,24 @@ int pc_error(const char *message)
     return fputs(message, stderr) == EOF ? 3 : 2;
 }
 
+/* Report an ordinal, not an untrusted key or value from a broken file. */
+static bool location(const char *name, pc_location item)
+{
+    if (fputs(name, stderr) == EOF || fputs(": ", stderr) == EOF) return false;
+    if (!item.number) return true;
+    if (fputs(item.category ? "defaults item " : "resources item ", stderr) == EOF) return false;
+    char digits[3 * sizeof(size_t)];
+    size_t count = 0;
+    do {
+        digits[count++] = (char)('0' + item.number % 10);
+        item.number /= 10;
+    } while (item.number);
+    while (count) {
+        if (fputc(digits[--count], stderr) == EOF) return false;
+    }
+    return fputs(": ", stderr) != EOF;
+}
+
 static int load(const pc_project *project, bool personal, pc_config **out)
 {
     if (!(personal ? project->personal : project->shared)) return 0;
@@ -24,13 +43,13 @@ static int load(const pc_project *project, bool personal, pc_config **out)
     char *bytes = malloc(PC_JSON_LIMIT + 1);
     if (!bytes) return pc_error("Insufficient memory to read the configuration.\n");
     pc_problem problem = PC_UNREADABLE;
+    pc_location item = {0};
     if (pc_join(path, project->path, name) && pc_read(path, bytes, PC_JSON_LIMIT + 1, &size) == PC_OK) {
-        problem = pc_parse(bytes, size, out);
+        problem = pc_parse_detail(bytes, size, out, &item);
     }
     free(bytes);
     if (problem == PC_VALID) return 0;
-    if (fputs(name, stderr) == EOF || fputs(": ", stderr) == EOF ||
-        fputs(pc_problem_name(problem), stderr) == EOF) return 3;
+    if (!location(name, item) || fputs(pc_problem_name(problem), stderr) == EOF) return 3;
     return pc_error(". Check the file against the version 1 format.\n");
 }
 
@@ -49,17 +68,44 @@ static int explain(const pc_layers *layers, const char *target)
                   pc_value_name(d.startup.value), pc_layer_name(d.startup.layer)) < 0 ? 3 : 0;
 }
 
+static int check_rules(const pc_config *config, const char *name)
+{
+    size_t defaults = 0;
+    size_t resources = 0;
+    for (size_t i = 0; ; ++i) {
+        const pc_rule *rule = pc_rule_at(config, i);
+        if (!rule) return 0;
+        const bool category = !strchr(rule->key, ':');
+        const pc_location item = {category, category ? ++defaults : ++resources};
+        const pc_choice c = rule->choice;
+        if (c.state == PC_INHERIT && c.exposure == PC_INHERIT && c.startup == PC_INHERIT) continue;
+        if (!location(name, item)) return 3;
+        if (c.state == PC_ENABLED && c.exposure == PC_INHERIT && c.startup == PC_INHERIT &&
+            pc_missing_builtin(rule->key)) {
+            if (fputs("Optional built-in tool unavailable. The choice is preserved.\n", stderr) == EOF) return 3;
+            continue;
+        }
+        const pc_value mode = c.startup != PC_INHERIT ? c.startup :
+                              c.exposure != PC_INHERIT ? c.exposure : c.state;
+        if (fputs(pc_value_name(mode), stderr) == EOF) return 3;
+        return pc_error(" is not supported by this launcher. Review the choice before launching.\n");
+    }
+}
+
 static int decide(const pc_layers *layers, const char *command, int argc, const char *target)
 {
     if (strcmp(command, "explain") == 0) {
         return argc == 3 ? explain(layers, target) : pc_error("Use pi-context explain kind:source:name.\n");
     }
-    if (pc_has_choices(layers->personal) || pc_has_choices(layers->shared)) {
-        return pc_error("This build cannot enforce these choices. Use explain to inspect them.\n");
-    }
+    const bool doctor = strcmp(command, "doctor") == 0;
+    if (doctor && argc != 2) return pc_error("Use pi-context doctor without arguments.\n");
+    int status = check_rules(layers->personal, ".pi/context.local.json");
+    if (!status) status = check_rules(layers->shared, ".pi/context.json");
+    if (status) return status;
     if (pc_inspect(pc_bridge) != PC_FILE || pc_inspect(pc_cli) != PC_FILE) {
         return pc_error("Pi or its management bridge is missing. Check the build paths.\n");
     }
+    if (doctor) return puts("Project configuration and Pi paths passed the offline checks.") < 0 ? 3 : 0;
     return -1;
 }
 

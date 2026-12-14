@@ -39,6 +39,13 @@ static pc_value builtin_default(const char *name)
     return PC_INHERIT;
 }
 
+bool pc_missing_builtin(const char *id)
+{
+    const char prefix[] = "tool:builtin:";
+    return strncmp(id, prefix, sizeof(prefix) - 1) == 0 &&
+           builtin_default(id + sizeof(prefix) - 1) == PC_INHERIT;
+}
+
 /* Pi selects plain names first. A -name modifier removes just one copy. */
 typedef struct {
     yyjson_val *entries;

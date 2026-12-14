@@ -32,7 +32,6 @@ typedef enum {
 /* Input is borrowed. On success the caller owns *out. On failure *out is NULL. */
 pc_problem pc_parse(const char *bytes, size_t size, pc_config **out);
 void pc_config_free(pc_config *config);
-bool pc_has_choices(const pc_config *config);
 /* All inputs are borrowed. Use result only on success. */
 bool pc_resolve(const pc_layers *layers, const char *id, pc_decision *result);
 const char *pc_value_name(pc_value value);

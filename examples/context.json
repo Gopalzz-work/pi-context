@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "defaults": {
+    "tool": { "state": "inherit" }
+  },
+  "resources": {
+    "tool:builtin:read": { "state": "inherit" }
+  }
+}

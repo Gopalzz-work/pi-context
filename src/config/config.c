@@ -3,11 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { RULE_LIMIT = 1024 };
+enum { RULE_LIMIT = 1024, CATEGORY_LIMIT = 7 };
 struct pc_config {
     yyjson_doc *doc;
     size_t count;
-    pc_rule rules[RULE_LIMIT];
+    pc_location location;
+    pc_rule rules[RULE_LIMIT + CATEGORY_LIMIT];
 };
 
 const char *pc_problem_name(pc_problem problem)
@@ -81,17 +82,20 @@ static pc_problem choice(yyjson_val *obj, pc_rule *rule)
 
 static pc_problem group(pc_config *config, yyjson_val *obj, bool category)
 {
-    const pc_problem status = pc_json_object(obj, RULE_LIMIT - config->count);
+    const pc_problem status = pc_json_object(obj, category ? CATEGORY_LIMIT : RULE_LIMIT);
     if (status != PC_VALID) return status;
     yyjson_obj_iter iter = yyjson_obj_iter_with(obj);
     yyjson_val *key = NULL;
+    config->location = (pc_location){category, 0};
     while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
+        ++config->location.number;
         pc_rule *rule = &config->rules[config->count++];
         rule->key = text(key);
         if (!pc_valid_id(rule->key) || category != (strchr(rule->key, ':') == NULL)) return PC_BAD_ID;
         const pc_problem error = choice(yyjson_obj_iter_get_val(key), rule);
         if (error != PC_VALID) return error;
     }
+    config->location.number = 0;
     return PC_VALID;
 }
 
@@ -101,7 +105,7 @@ static pc_problem validate(pc_config *config)
     const pc_problem status = pc_json_object(root, 3);
     if (status != PC_VALID) return status;
     yyjson_val *version = yyjson_obj_get(root, "version");
-    if (!yyjson_is_uint(version) || yyjson_get_uint(version) != 1) return PC_BAD_VERSION;
+    if (!yyjson_is_num(version) || yyjson_get_num(version) != 1.0) return PC_BAD_VERSION;
     yyjson_obj_iter iter = yyjson_obj_iter_with(root);
     yyjson_val *key = NULL;
     while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
@@ -124,6 +128,13 @@ void pc_config_free(pc_config *config)
 
 pc_problem pc_parse(const char *bytes, size_t size, pc_config **out)
 {
+    pc_location location = {0};
+    return pc_parse_detail(bytes, size, out, &location);
+}
+
+pc_problem pc_parse_detail(const char *bytes, size_t size, pc_config **out, pc_location *location)
+{
+    *location = (pc_location){0};
     if (!out) return PC_BAD_JSON;
     *out = NULL;
     if (!bytes || !size) return PC_BAD_JSON;
@@ -133,6 +144,7 @@ pc_problem pc_parse(const char *bytes, size_t size, pc_config **out)
     config->doc = yyjson_read(bytes, size, YYJSON_READ_NOFLAG);
     const pc_problem status = config->doc ? validate(config) : PC_BAD_JSON;
     if (status != PC_VALID) {
+        *location = config->location;
         pc_config_free(config);
         return status;
     }
@@ -140,14 +152,9 @@ pc_problem pc_parse(const char *bytes, size_t size, pc_config **out)
     return PC_VALID;
 }
 
-bool pc_has_choices(const pc_config *config)
+const pc_rule *pc_rule_at(const pc_config *config, size_t index)
 {
-    if (!config) return false;
-    for (size_t i = 0; i < config->count; ++i) {
-        const pc_choice c = config->rules[i].choice;
-        if (c.state != PC_INHERIT || c.exposure != PC_INHERIT || c.startup != PC_INHERIT) return true;
-    }
-    return false;
+    return config && index < config->count ? &config->rules[index] : NULL;
 }
 
 pc_choice pc_lookup(const pc_config *config, const char *id, bool category)
