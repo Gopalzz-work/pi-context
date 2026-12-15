@@ -191,6 +191,36 @@ for (const mode of ['full', 'compact', 'deferred']) {
   }, 100_000);
 }
 
+test('changing a restored Full declaration to Deferred or Compact refuses replay', async () => {
+  const server = mcpServer();
+  try {
+    await withHost(async ({ root, cwd, agent, env, wire }) => {
+      mkdirSync(join(cwd, '.pi'));
+      writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: { sample: { url: server.url } } }));
+      const file = join(cwd, '.pi/context.json');
+      const session = join(root, 'prior.jsonl');
+      const args = [...print, '--session', session, 'test'];
+      const choose = (exposure: string) => writeFileSync(file, JSON.stringify({ version: 1,
+        resources: { 'server:global:sample': { exposure } },
+      }));
+      choose('full');
+      expect((await launch(cwd, env, args)).code).toBe(0);
+      expect(JSON.stringify(wire.requests[0].tools)).toContain('mcp__sample__pulse');
+      const history = readFileSync(session);
+      for (const mode of ['deferred', 'compact']) {
+        choose(mode);
+        const replay = await launch(cwd, env, args);
+        expect(replay.code).toBe(2);
+        expect(replay.error).toContain('fresh session');
+        expect(wire.requests.length).toBe(1);
+        expect(readFileSync(session).equals(history)).toBe(true);
+      }
+    });
+  } finally {
+    await server.close();
+  }
+}, 135_000);
+
 test('a failed MCP connection cannot publish a partial managed declaration', async () => {
   const server = mcpServer();
   await server.close();
