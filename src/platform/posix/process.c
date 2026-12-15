@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-static int pc_launch(int argc, char **argv)
+static int pc_launch(int argc, char **argv, bool managed)
 {
     if (argc < 1 || (size_t)argc > SIZE_MAX / sizeof(char *) - 4) {
         return 2;
@@ -15,9 +15,9 @@ static int pc_launch(int argc, char **argv)
         return 2;
     }
     args[0] = PC_NODE;
-    args[1] = PC_CLI;
-    args[2] = "--extension";
-    args[3] = PC_BRIDGE;
+    args[1] = managed ? PC_BOOT : PC_CLI;
+    args[2] = managed ? PC_SDK : "--extension";
+    args[3] = managed ? PC_SELF : PC_BRIDGE;
     for (int i = 1; i < argc; ++i) {
         args[(size_t)i + 3] = argv[i];
     }
@@ -29,5 +29,5 @@ static int pc_launch(int argc, char **argv)
 int main(int argc, char **argv)
 {
     const int status = pc_dispatch(argc, argc > 1 ? argv[1] : "", argc > 2 ? argv[2] : "");
-    return status < 0 ? pc_launch(argc, argv) : status;
+    return status < 0 ? pc_launch(argc, argv, status == PC_START_MANAGED) : status;
 }

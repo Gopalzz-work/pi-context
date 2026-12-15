@@ -23,6 +23,8 @@ typedef struct {
     size_t count;
     bool incomplete;
     bool trusted;
+    /* A decision already made by the pinned SDK. Inventory only. */
+    pc_value runtime_trust;
 } pc_catalog;
 
 /* Initialize with {0}. The catalog owns its entries and paths until free.
@@ -31,5 +33,6 @@ bool pc_discover(pc_catalog *catalog, const pc_layers *layers, const char *bindi
 void pc_catalog_free(pc_catalog *catalog);
 const pc_resource *pc_catalog_find(const pc_catalog *catalog, const char *id);
 const char *pc_effective(const pc_resource *item);
+bool pc_plan(const pc_catalog *catalog, const pc_layers *layers);
 bool pc_report(const pc_catalog *catalog, bool json);
 #endif

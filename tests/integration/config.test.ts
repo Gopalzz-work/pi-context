@@ -129,7 +129,7 @@ test('inspect layered choices without executing them, never launch with unsuppor
     const absent = await run('explain', 'skill:project:future');
     expect(absent.code).toBe(0);
     expect(absent.out).toContain('state: inherit (native unresolved)');
-    expect((await run('--version')).code).toBe(2);
+    expect((await run('--tools', 'read', '--version')).code).toBe(2);
     writeFileSync(local, '{"version":1,"version":1,"secret":"never-print"}');
     const rejected = await run('explain', id);
     expect(rejected.code).toBe(2);

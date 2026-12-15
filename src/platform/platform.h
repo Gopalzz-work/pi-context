@@ -24,7 +24,8 @@ typedef struct { char path[PC_PATH]; } pc_trust_path;
 pc_status pc_canonical_cwd(char path[PC_PATH]);
 /* Return the matching ancestor length, zero for no match, PC_PATH on error. */
 size_t pc_ancestor_rank(const char *key, const pc_trust_path *directory);
-/* Return -1 to start Pi. Other values are final CLI exit codes. */
+enum { PC_START_NATIVE = -1, PC_START_MANAGED = -2 };
+/* Negative results select the startup adapter. Other values are final CLI exit codes. */
 int pc_dispatch(int argc, const char *command, const char *target);
 pc_status pc_read(const char *path, char *buffer, size_t capacity, size_t *length);
 bool pc_join(char out[PC_PATH], const char *directory, const char *child);

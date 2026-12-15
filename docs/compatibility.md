@@ -32,8 +32,7 @@ The test checks replay, not cache retention. Repeat with the launcher before rel
   The allowed sibling ran through both paths. The test repeats after reload and resume.
   A declaration filter alone does not prove execution isolation.
 
-These are controls, not a managed launcher. Reject unsupported selections.
-Linux, individual MCP exclusions and the release matrix still need separate checks.
+These are controls. The managed launcher has a separate test below.
 
 ## Exposure and startup (#3)
 
@@ -57,3 +56,26 @@ The skill probe found a description but not the skill body. Do not offer other s
 This fails the first condition for lazy startup. Concurrent first use cannot establish a first connection after startup in these modes.
 Reject Lazy, including Full without local metadata. Do not connect early to satisfy it.
 These probes do not establish deterministic ordering for multiple asynchronous servers.
+
+## Managed launches (#10–#13)
+
+`bun test tests/integration/enforcement.test.ts` runs the built executable with a disposable home.
+The managed path pins the Node SDK to 1.10.0. It wraps the package resolver, resource loader
+and extension registry in this process only. This depends on how this Pi version calls those methods.
+Do not change the pin without repeating the startup, reload, resume and tool probes.
+
+- The adapter filters native paths in place before extension imports. It does not convert a project
+  extension to a command-line path. Pi decides trust before the project pass.
+- The trusted bridge is independent of the extension category. The manager refuses conflicting flags.
+  Missing packages are skipped. Managed startup sets Pi offline mode to avoid implicit installations.
+- Skill and prompt exclusions are tested through RPC command discovery. Initial theme selection
+  uses the in-process theme setting after Pi resolves trust, not a settings write. Check appearance during the manual gate.
+- The managed MCP factory validates transport and authentication settings through Pi's registration API
+  in a separate loader with no sessions. The real factory gets only selected native definitions.
+  When MCP restrictions apply, extension-provided servers cannot substitute for native definitions.
+  The native MCP editing command is not available in that mode.
+- The launcher uses exact built-in exclusions, filters extension registrations before Pi builds
+  callable tool wrappers, and applies MCP tool overrides by original name. The test requires a
+  permitted sibling to run. A missing declaration by itself is not evidence of isolation.
+
+Keep changes local. These tests use synthetic providers and do not establish production readiness.

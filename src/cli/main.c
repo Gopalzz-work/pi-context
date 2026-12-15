@@ -97,7 +97,13 @@ static int explain(const pc_layers *layers, const char *target)
     return code;
 }
 
-static int check_rules(const pc_config *config, const char *name)
+static bool rule_kind(const char *key, const char *kind)
+{
+    const size_t n = strcspn(key, ":");
+    return n == strlen(kind) && strncmp(key, kind, n) == 0;
+}
+
+static int check_rules(const pc_config *config, const char *name, bool *managed)
 {
     size_t defaults = 0;
     size_t resources = 0;
@@ -108,6 +114,17 @@ static int check_rules(const pc_config *config, const char *name)
         const pc_location item = {category, category ? ++defaults : ++resources};
         const pc_choice c = rule->choice;
         if (c.state == PC_INHERIT && c.exposure == PC_INHERIT && c.startup == PC_INHERIT) continue;
+        if (rule_kind(rule->key, "tool") && c.exposure == PC_INHERIT &&
+            !(c.state == PC_ENABLED && pc_missing_builtin(rule->key))) {
+            *managed = true;
+            continue;
+        }
+        if ((rule_kind(rule->key, "server") && c.startup != PC_LAZY && c.exposure == PC_INHERIT) ||
+            rule_kind(rule->key, "extension") || rule_kind(rule->key, "package") ||
+            rule_kind(rule->key, "skill") || rule_kind(rule->key, "prompt") || rule_kind(rule->key, "theme")) {
+            *managed = true;
+            continue;
+        }
         if (!location(name, item)) return 3;
         if (c.state == PC_ENABLED && c.exposure == PC_INHERIT && c.startup == PC_INHERIT &&
             pc_missing_builtin(rule->key)) {
@@ -119,6 +136,48 @@ static int check_rules(const pc_config *config, const char *name)
         if (fputs(pc_value_name(mode), stderr) == EOF) return 3;
         return pc_error(" is not supported by this launcher. Review the choice before launching.\n");
     }
+}
+
+static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
+{
+    int status = 0;
+    if (pc_inspect(PC_SDK) != PC_FILE || pc_inspect(PC_BOOT) != PC_FILE) {
+        return pc_error("Missing managed adapter. Check the CMake paths.\n");
+    }
+    pc_catalog catalog = {.runtime_trust = trust};
+    if (!pc_discover(&catalog, layers, NULL, 0) || catalog.incomplete) {
+        status = pc_error("Incomplete inventory. Review project trust, paths and package metadata.\n");
+    }
+    const char *theme = NULL;
+    for (size_t i = 0; !status && i < catalog.count; ++i) {
+        const pc_resource *item = &catalog.items[i];
+        if (item->ambiguous) status = pc_error("Ambiguous resource. Review pi-context list.\n");
+        if (rule_kind(item->id, "tool") && !item->available && !*item->parent &&
+            item->decision.state.value == PC_DISABLED) {
+            status = pc_error("Cannot bind a disabled tool. Inspect its qualified source before launching.\n");
+        }
+        if (!item->available && !*item->parent && item->decision.state.value == PC_ENABLED && !plan &&
+            fputs("Optional resource unavailable. The choice is preserved.\n", stderr) == EOF) status = 3;
+        if (!item->available || item->blocked_by || !rule_kind(item->id, "theme") ||
+            item->decision.state.value != PC_ENABLED) continue;
+        const pc_layer layer = item->decision.state.layer;
+        if (layer == PC_PERSONAL || layer == PC_SHARED) {
+            if (theme) status = pc_error("Multiple initial themes. Select one theme by name.\n");
+            theme = strrchr(item->id, ':') + 1;
+        }
+    }
+    if (theme) {
+        size_t matches = 0;
+        for (size_t i = 0; i < catalog.count; ++i) {
+            const pc_resource *item = &catalog.items[i];
+            if (rule_kind(item->id, "theme") && item->available &&
+                strcmp(strrchr(item->id, ':') + 1, theme) == 0) ++matches;
+        }
+        if (matches != 1) status = pc_error("Ambiguous theme name. Remove duplicate themes.\n");
+    }
+    if (!status && plan && !pc_plan(&catalog, layers)) status = 3;
+    pc_catalog_free(&catalog);
+    return status;
 }
 
 static int decide(const pc_layers *layers, const char *command, int argc, const char *target)
@@ -143,14 +202,26 @@ static int decide(const pc_layers *layers, const char *command, int argc, const 
     }
     const bool doctor = strcmp(command, "doctor") == 0;
     if (doctor && argc != 2) return pc_error("Use pi-context doctor without arguments.\n");
-    int status = check_rules(layers->personal, ".pi/context.local.json");
-    if (!status) status = check_rules(layers->shared, ".pi/context.json");
+    const bool plan = strcmp(command, "internal-plan") == 0;
+    bool managed = false;
+    int status = check_rules(layers->personal, ".pi/context.local.json", &managed);
+    if (!status) status = check_rules(layers->shared, ".pi/context.json", &managed);
     if (status) return status;
     if (pc_inspect(pc_bridge) != PC_FILE || pc_inspect(pc_cli) != PC_FILE) {
         return pc_error("Pi or its management bridge is missing. Check the build paths.\n");
     }
+    pc_value trust = PC_INHERIT;
+    if (plan && argc == 3 && strcmp(target, "trusted") == 0) trust = PC_ENABLED;
+    if (plan && argc == 3 && strcmp(target, "untrusted") == 0) trust = PC_DISABLED;
+    if (plan && (!managed || (argc != 2 && trust == PC_INHERIT))) {
+        return pc_error("No managed selection. Review the configuration.\n");
+    }
+    if (managed) {
+        status = validate_plan(layers, plan, trust);
+        if (status || plan) return status;
+    }
     if (doctor) return puts("Project configuration and Pi paths passed the offline checks.") < 0 ? 3 : 0;
-    return -1;
+    return managed ? PC_START_MANAGED : PC_START_NATIVE;
 }
 
 int pc_dispatch(int argc, const char *command, const char *target)

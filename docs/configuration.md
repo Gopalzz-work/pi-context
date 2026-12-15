@@ -24,6 +24,21 @@ An enabled but absent built-in tool with no other choices produces a warning.
 Its saved entry stays intact. An unverified restriction blocks launch, even for an unavailable resource.
 Do not start ordinary Pi to bypass a restriction.
 
+## Managed launches
+
+Run `pi-context doctor`, then start `pi-context` in the project.
+Use `list --json` to find the exact resource ID. An enabled exception overrides a disabled
+category default, but not a disabled package or Pi's project trust decision.
+
+Use a single explicit enabled theme to choose the initial interactive theme.
+A missing theme produces a warning. Duplicate theme names block a selection.
+Use only state choices for skills, prompts, themes, packages and extensions.
+Use `eager` for a server that should connect at startup. Pi 1.10.0 cannot provide lazy startup.
+
+Do not pass resource overrides, package commands or a different agent directory on the managed command line.
+Set the native agent directory before starting the launcher. The internal plan carries local paths;
+do not publish it. See [compatibility](compatibility.md) for limits.
+
 ## Offline inventory
 
 Use `pi-context list` or `pi-context list --json` to refresh. Discovery reads local metadata only.

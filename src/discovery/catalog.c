@@ -86,6 +86,10 @@ static bool builtins(pc_catalog *catalog)
                                    (const char *[]){tools[i], NULL})) return false;
     }
     scan.kind = "extension";
+    const char *const extensions[] = {"mcp", "tool-search", "codemode", "llama.cpp"};
+    for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); ++i) {
+        if (!pc_add(scan, extensions[i], true, NULL)) return false;
+    }
     pc_resource *manager = pc_add(scan, "pi-context", true, NULL);
     if (!manager) return false;
     manager->protected_resource = true;
@@ -131,6 +135,7 @@ static bool discover_scopes(pc_catalog *catalog)
               pc_project_trusted(agent, global, &catalog->trusted) == PC_VALID &&
               pc_scan_settings(scan, agent, yyjson_doc_get_root(global)) && pc_scan_servers(scan, agent);
     yyjson_doc_free(global);
+    if (catalog->runtime_trust != PC_INHERIT) catalog->trusted = catalog->runtime_trust == PC_ENABLED;
     if (!ok || !discover_agents(catalog, cwd)) return false;
     if (!catalog->trusted || pc_inspect(dir) == PC_ABSENT) return true;
     if (pc_inspect(dir) != PC_DIRECTORY) return false;

@@ -1,4 +1,6 @@
 #define PC_GIT "@GIT_EXECUTABLE@"
 #define PC_NODE "@PI_NODE@"
 #define PC_CLI "@PI_CLI@"
+#define PC_SDK "@PI_SDK@"
+#define PC_BOOT "@PI_BOOT@"
 #define PC_BRIDGE "@PI_BRIDGE@"
