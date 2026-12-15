@@ -3,6 +3,7 @@
 #include "../config/store.h"
 #include "../config/internal.h"
 #include "../../include/pi_context/config.h"
+#include "../../include/pi_context/catalog.h"
 #include "paths.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +98,21 @@ static int decide(const pc_layers *layers, const char *command, int argc, const 
 {
     if (strcmp(command, "explain") == 0) {
         return argc == 3 ? explain(layers, target) : pc_error("Use pi-context explain kind:source:name.\n");
+    }
+    if (strcmp(command, "list") == 0) {
+        const bool measured = argc == 3 && strcmp(target, "--bindings") == 0;
+        const bool json = measured || (argc == 3 && strcmp(target, "--json") == 0);
+        if (!json && argc != 2) return pc_error("Use pi-context list [--json].\n");
+        pc_catalog catalog = {0};
+        char *bytes = measured ? malloc(PC_JSON_LIMIT + 1) : NULL;
+        if (measured && !bytes) return pc_error("Cannot allocate the tool inventory.\n");
+        const size_t size = measured ? fread(bytes, 1, PC_JSON_LIMIT + 1, stdin) : 0;
+        const int code = (measured && ferror(stdin)) || !pc_discover(&catalog, layers, bytes, size) ?
+            pc_error("Cannot read inventory. Check native metadata and paths.\n") :
+            pc_report(&catalog, json) ? 0 : 3;
+        free(bytes);
+        pc_catalog_free(&catalog);
+        return code;
     }
     const bool doctor = strcmp(command, "doctor") == 0;
     if (doctor && argc != 2) return pc_error("Use pi-context doctor without arguments.\n");

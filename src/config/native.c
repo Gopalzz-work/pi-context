@@ -4,7 +4,7 @@
 #include <string.h>
 #include "json.h"
 
-static pc_problem document(const char *dir, const char *name, yyjson_doc **out)
+pc_problem pc_document(const char *dir, const char *name, yyjson_doc **out)
 {
     char path[PC_PATH];
     *out = NULL;
@@ -112,14 +112,21 @@ static pc_problem saved_trust(yyjson_doc *store, bool *trusted)
 }
 
 /* Read only the launch directory's native file. The context root is not a trust grant. */
-static pc_problem project_settings(const char *agent, yyjson_doc *global, yyjson_doc **project)
+pc_problem pc_project_trusted(const char *agent, yyjson_doc *global, bool *trusted)
 {
     yyjson_val *policy = yyjson_obj_get(yyjson_doc_get_root(global), "defaultProjectTrust");
-    bool trusted = yyjson_equals_str(policy, "always");
+    *trusted = yyjson_equals_str(policy, "always");
     yyjson_doc *store = NULL;
-    pc_problem status = document(agent, "trust.json", &store);
-    if (status == PC_VALID) status = saved_trust(store, &trusted);
+    pc_problem status = pc_document(agent, "trust.json", &store);
+    if (status == PC_VALID) status = saved_trust(store, trusted);
     yyjson_doc_free(store);
+    return status;
+}
+
+static pc_problem project_settings(const char *agent, yyjson_doc *global, yyjson_doc **project)
+{
+    bool trusted = false;
+    const pc_problem status = pc_project_trusted(agent, global, &trusted);
     if (status != PC_VALID || !trusted) return status;
     char cwd[PC_PATH];
     char dir[PC_PATH];
@@ -127,7 +134,7 @@ static pc_problem project_settings(const char *agent, yyjson_doc *global, yyjson
     const pc_kind kind = pc_inspect(dir);
     if (kind == PC_ABSENT) return PC_VALID;
     if (kind != PC_DIRECTORY) return PC_UNREADABLE;
-    return document(dir, "settings.json", project);
+    return pc_document(dir, "settings.json", project);
 }
 
 static pc_problem apply_tools(pc_layers *layers, const char *name, yyjson_doc *global, yyjson_doc *project)
@@ -167,7 +174,7 @@ pc_problem pc_native_choices(const char *id, pc_layers *layers)
     char agent[PC_PATH];
     if (pc_agent_dir(agent) != PC_OK) return PC_UNREADABLE;
     yyjson_doc *global = NULL;
-    pc_problem status = document(agent, "settings.json", &global);
+    pc_problem status = pc_document(agent, "settings.json", &global);
     yyjson_doc *project = NULL;
     if (status == PC_VALID) status = project_settings(agent, global, &project);
     if (status == PC_VALID) status = apply_tools(layers, name, global, project);

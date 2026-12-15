@@ -13,7 +13,12 @@ typedef enum { PC_ABSENT, PC_DIRECTORY, PC_FILE, PC_INVALID } pc_kind;
 /* Paths and arguments belong to the caller. Nothing is retained. */
 bool pc_git_valid(const char *directory);
 pc_kind pc_inspect(const char *path);
+/* Names are borrowed only during the callback. False aborts the walk. */
+typedef bool (*pc_visit)(const char *dir, const char *name, void *context);
+bool pc_each(const char *dir, pc_visit visit, void *context);
 pc_status pc_cwd(char path[PC_PATH]);
+bool pc_parent(char *path);
+pc_status pc_home(char path[PC_PATH]);
 pc_status pc_agent_dir(char path[PC_PATH]);
 typedef struct { char path[PC_PATH]; } pc_trust_path;
 pc_status pc_canonical_cwd(char path[PC_PATH]);

@@ -9,6 +9,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+pc_status pc_home(char path[PC_PATH])
+{
+    const char *home = getenv("HOME");
+    if (!home || !*home || strlen(home) >= PC_PATH) return PC_PATH_ERROR;
+    for (size_t i = 0; i < PC_PATH; ++i) {
+        path[i] = home[i];
+        if (!path[i]) return PC_OK;
+    }
+    return PC_PATH_ERROR;
+}
+
 pc_status pc_agent_dir(char path[PC_PATH])
 {
     const char *dir = getenv("PI_CODING_AGENT_DIR");

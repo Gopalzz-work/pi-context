@@ -55,7 +55,7 @@ static pc_status choices(pc_project *project)
     return PC_OK;
 }
 
-static bool parent(char *path)
+bool pc_parent(char *path)
 {
     char *slash = strrchr(path, '/');
     if (!slash || slash[1] == '\0') {
@@ -98,6 +98,6 @@ pc_status pc_find_root(const char *cwd, pc_project *result)
                 dir.shared = false;
             }
         }
-    } while (parent(dir.path));
+    } while (pc_parent(dir.path));
     return PC_OK;
 }

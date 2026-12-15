@@ -21,12 +21,17 @@ static pc_status env_path(const wchar_t *key, char path[PC_PATH])
     return PC_OK;
 }
 
+pc_status pc_home(char path[PC_PATH])
+{
+    return env_path(L"USERPROFILE", path) == PC_OK && *path ? PC_OK : PC_PATH_ERROR;
+}
+
 pc_status pc_agent_dir(char path[PC_PATH])
 {
     if (env_path(L"PI_CODING_AGENT_DIR", path) != PC_OK) return PC_PATH_ERROR;
     if (*path && *path != '~') return PC_OK;
     char home[PC_PATH];
-    if (env_path(L"USERPROFILE", home) != PC_OK || !*home) return PC_PATH_ERROR;
+    if (pc_home(home) != PC_OK) return PC_PATH_ERROR;
     char expanded[PC_PATH];
     if (*path && path[1] != '/') return PC_PATH_ERROR;
     if (!pc_join(expanded, home, *path ? path + 2 : ".pi/agent")) return PC_PATH_ERROR;

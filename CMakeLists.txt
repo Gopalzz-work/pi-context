@@ -37,7 +37,9 @@ endforeach()
 configure_file(src/platform/paths.h.in paths.h @ONLY)
 
 add_library(pi_context_core src/core/root.c src/platform/${platform}/files.c
-  src/config/config.c src/config/native.c src/core/resolve.c)
+  src/config/config.c src/config/native.c src/core/resolve.c
+  src/platform/${platform}/directory.c src/discovery/catalog.c
+  src/discovery/metadata.c src/discovery/report.c src/discovery/bindings.c)
 target_link_libraries(pi_context_core PRIVATE yyjson)
 target_include_directories(pi_context_core PUBLIC include PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(pi-context src/cli/main.c src/cli/save.c src/platform/${platform}/process.c

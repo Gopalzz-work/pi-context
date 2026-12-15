@@ -23,7 +23,7 @@ const { session } = await createAgentSession({
 try {
   await session.bindExtensions({});
   await session.prompt(`${phase} turn`);
-  if (phase === 'save') await session.prompt('next turn');
+  if (phase === 'save' || phase === 'refresh') await session.prompt('next turn');
   if (session.getLastAssistantText() !== 'done') throw Error('No final answer');
 } finally {
   session.dispose();

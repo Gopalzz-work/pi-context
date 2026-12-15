@@ -24,6 +24,21 @@ An enabled but absent built-in tool with no other choices produces a warning.
 Its saved entry stays intact. An unverified restriction blocks launch, even for an unavailable resource.
 Do not start ordinary Pi to bypass a restriction.
 
+## Offline inventory
+
+Use `pi-context list` or `pi-context list --json` to refresh. Discovery reads local metadata only.
+It never loads an extension, starts a server or installs a package. The manager sorts IDs by byte value.
+Pi retains control of its native order. An unavailable ID keeps its saved choice.
+
+The inventory covers conventional folders, plain local paths and managed npm and Git package folders.
+It checks saved project trust before reading project resources. Unsupported globs, redirected paths
+and unsupported package sources can make the inventory incomplete. Use simple scalar skill frontmatter.
+A server or extension with no live registration data has an **unknown** tool list, not an empty one.
+
+The bridge can pipe a JSON map to `list --bindings`. Keys are parent IDs and values are maps
+from original names to measured registration names. An empty map means a measured empty list.
+The command does not cache this input, interpret it as authority to launch, or accept tool arguments.
+
 ## Save protocol for editors
 
 Start `pi-context save` in the project for personal overrides. Only `save --shared` selects the shared file.
