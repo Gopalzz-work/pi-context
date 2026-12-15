@@ -1,4 +1,5 @@
 #include "../platform.h"
+#include "../../config/store.h"
 #include "paths.h"
 #include <fcntl.h>
 #include <stdlib.h>
@@ -88,27 +89,53 @@ pc_status pc_read(const char *path, char *buffer, size_t capacity, size_t *lengt
     return close(fd) == 0 && ok ? PC_OK : PC_IO_ERROR;
 }
 
-bool pc_git_valid(const char *directory)
+static int git_status(const char *directory, char *const args[])
 {
     const pid_t pid = fork();
     if (pid < 0) {
-        return false;
+        return -1;
     }
     if (pid == 0) {
         const int sink = open("/dev/null", O_WRONLY);
         if (sink < 0 || dup2(sink, STDOUT_FILENO) < 0 || dup2(sink, STDERR_FILENO) < 0 ||
             chdir(directory) != 0) {
-            _exit(1);
+            _exit(127);
         }
-        execl(PC_GIT, "git", "rev-parse", "--resolve-git-dir", ".git", (char *)NULL);
-        _exit(1);
+        execv(PC_GIT, args);
+        _exit(127);
     }
     int status = 0;
     pid_t waited;
     do {
         waited = waitpid(pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
-    return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return waited == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+bool pc_git_valid(const char *directory)
+{
+    char *args[] = {"git", "rev-parse", "--resolve-git-dir", ".git", NULL};
+    return git_status(directory, args) == 0;
+}
+
+static pc_visibility visibility(const char *root, bool temp)
+{
+    char *path = temp ? ".pi/.pi-context.tmp" : ".pi/context.local.json";
+    char *tracked[] = {"git", "-c", "core.fsmonitor=false", "ls-files", "--error-unmatch", "--", path, NULL};
+    char *ignored[] = {"git", "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", path, NULL};
+    const int indexed = git_status(root, tracked);
+    if (indexed != 1) return indexed == 0 ? PC_TRACKED : PC_UNKNOWN;
+    const int excluded = git_status(root, ignored);
+    if (excluded == 0) return PC_IGNORED;
+    return excluded == 1 ? PC_VISIBLE : PC_UNKNOWN;
+}
+
+pc_visibility pc_visibility_of(const char *root)
+{
+    if (getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_INDEX_FILE") ||
+        getenv("GIT_COMMON_DIR")) return PC_UNKNOWN;
+    const pc_visibility personal = visibility(root, false);
+    return personal == PC_IGNORED ? visibility(root, true) : personal;
 }
 
 pc_status pc_cwd(char path[PC_PATH])

@@ -23,3 +23,34 @@ Native tool activation alone does not prove that a tool cannot execute.
 An enabled but absent built-in tool with no other choices produces a warning.
 Its saved entry stays intact. An unverified restriction blocks launch, even for an unavailable resource.
 Do not start ordinary Pi to bypass a restriction.
+
+## Save protocol for editors
+
+Start `pi-context save` in the project for personal overrides. Only `save --shared` selects the shared file.
+Read the destination and warnings through the `READY:` line. Confirm the destination with the user.
+Send the following to standard input. End each header line with LF.
+
+1. Send `cancel` to stop without changes. Otherwise send `confirm-root` for the first save outside Git.
+   For other saves send `save`. If offered, send `save-ignore` instead only with the user's consent.
+2. If the file was absent when editing started, send `new`.
+   Otherwise send `existing N`, where N is the decimal byte count of the original file.
+   After the line break, send exactly those original bytes, including any trailing newline.
+3. Send the replacement JSON immediately, with no separator. Close standard input.
+   Supply only version 1 choices. Do not put secrets in IDs or send native settings.
+
+For example, the first personal save outside Git can use `confirm-root\nnew\n{"version":1}`.
+Exit 4 means the project changed or the lock was unavailable. Review the file, reload and reapply the edit.
+Do not retry with a fresh revision and stale choices. Exit 2 means the save failed. Exit 3 means the preview or diagnostic failed.
+
+The lock coordinates pi-context writers. It does not lock out unrelated editors.
+The command checks the original bytes again under the lock. A byte-identical save skips replacement.
+The save never launches Pi or applies choices to a running session.
+
+Git ignore consent covers both `/.pi/context.local.json` and `/.pi/.pi-context.tmp`.
+If `.pi/.gitignore` exists, review its rules manually. The editor cannot override nested rules from the root.
+The ignore update is a separate atomic replacement before the configuration write.
+If the second step fails, the ignore rules remain. Check Git status before staging files.
+If a save stops with a temporary file present, inspect it privately and move it out of the project before retrying.
+Do not commit a temporary file. An ignore rule does not untrack a file.
+Both systems use the same exclusive `.pi/.context.lock` marker. An interrupted Linux save can leave this marker.
+Before removing a stale marker, confirm no Windows or Linux writer still holds it.

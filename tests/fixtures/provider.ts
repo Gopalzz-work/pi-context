@@ -1,3 +1,4 @@
+import { serve } from 'bun';
 import type { RequestSections } from './replay.ts';
 
 export interface Invocation {
@@ -33,7 +34,8 @@ export function provider() {
   const requests: RequestSections[] = [];
   const replies: Invocation[][] = [];
   let invalid = false;
-  const server = Bun.serve({
+  let beforeReply: (() => Promise<void>) | undefined;
+  const server = serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
       const raw = await request.text();
@@ -44,6 +46,7 @@ export function provider() {
         return new Response(null, { status: 400 });
       }
       const turn = requests.push(value);
+      if (beforeReply) await beforeReply();
       return new Response(events(turn, replies.shift() ?? []), {
         headers: { 'Content-Type': 'text/event-stream', Connection: 'close' },
       });
@@ -51,6 +54,12 @@ export function provider() {
   });
   return {
     url: `http://127.0.0.1:${server.port}/v1`, requests, replies,
+    onFirstReply(callback: () => Promise<void>) {
+      beforeReply = async () => {
+        beforeReply = undefined;
+        await callback();
+      };
+    },
     check() { if (invalid || replies.length) throw Error('Invalid wire encoding or missing requests'); },
     close: () => server.stop(true),
   };

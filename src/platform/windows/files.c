@@ -1,4 +1,5 @@
 #include "../platform.h"
+#include "../../config/store.h"
 #include "paths.h"
 #include <windows.h>
 
@@ -102,27 +103,56 @@ pc_status pc_read(const char *path, char *buffer, size_t capacity, size_t *lengt
     return CloseHandle(file) && ok ? PC_OK : PC_IO_ERROR;
 }
 
-bool pc_git_valid(const char *directory)
+static int git_status(const char *directory, wchar_t *command)
 {
     wchar_t cwd[PC_PATH];
     wchar_t git[PC_PATH];
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, directory, -1, cwd, PC_PATH) ||
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, PC_GIT, -1, git, PC_PATH)) {
-        return false;
+        return -1;
     }
-    wchar_t command[] = L"git rev-parse --resolve-git-dir .git";
     STARTUPINFOW startup = {0};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child = {0};
     if (!CreateProcessW(git, command, NULL, NULL, FALSE, CREATE_NO_WINDOW,
                         NULL, cwd, &startup, &child)) {
-        return false;
+        return -1;
     }
     DWORD status = 1;
     const bool valid = WaitForSingleObject(child.hProcess, 10000) == WAIT_OBJECT_0 &&
-                       GetExitCodeProcess(child.hProcess, &status) && status == 0;
+                       GetExitCodeProcess(child.hProcess, &status) && status <= 1;
     const BOOL closed = CloseHandle(child.hThread);
-    return CloseHandle(child.hProcess) && closed && valid;
+    return CloseHandle(child.hProcess) && closed && valid ? (int)status : -1;
+}
+
+bool pc_git_valid(const char *directory)
+{
+    wchar_t command[] = L"git rev-parse --resolve-git-dir .git";
+    return git_status(directory, command) == 0;
+}
+
+static pc_visibility visibility(const char *root, bool temp)
+{
+    wchar_t tracked[] = L"git -c core.fsmonitor=false ls-files --error-unmatch -- .pi/context.local.json";
+    wchar_t ignored[] = L"git -c core.fsmonitor=false check-ignore -q -- .pi/context.local.json";
+    wchar_t tracked_temp[] = L"git -c core.fsmonitor=false ls-files --error-unmatch -- .pi/.pi-context.tmp";
+    wchar_t ignored_temp[] = L"git -c core.fsmonitor=false check-ignore -q -- .pi/.pi-context.tmp";
+    const int indexed = git_status(root, temp ? tracked_temp : tracked);
+    if (indexed != 1) return indexed == 0 ? PC_TRACKED : PC_UNKNOWN;
+    const int excluded = git_status(root, temp ? ignored_temp : ignored);
+    if (excluded == 0) return PC_IGNORED;
+    return excluded == 1 ? PC_VISIBLE : PC_UNKNOWN;
+}
+
+pc_visibility pc_visibility_of(const char *root)
+{
+    wchar_t value[2];
+    if (GetEnvironmentVariableW(L"GIT_DIR", value, 2) ||
+        GetEnvironmentVariableW(L"GIT_WORK_TREE", value, 2) ||
+        GetEnvironmentVariableW(L"GIT_INDEX_FILE", value, 2) ||
+        GetEnvironmentVariableW(L"GIT_COMMON_DIR", value, 2)) return PC_UNKNOWN;
+    const pc_visibility personal = visibility(root, false);
+    return personal == PC_IGNORED ? visibility(root, true) : personal;
 }
 
 pc_status pc_cwd(char path[PC_PATH])

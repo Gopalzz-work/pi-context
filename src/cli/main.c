@@ -1,5 +1,6 @@
 #include "../platform/platform.h"
 #include "../config/native.h"
+#include "../config/store.h"
 #include "../config/internal.h"
 #include "../../include/pi_context/config.h"
 #include "paths.h"
@@ -115,6 +116,11 @@ int pc_dispatch(int argc, const char *command, const char *target)
     pc_project project;
     if (pc_cwd(cwd) != PC_OK || pc_find_root(cwd, &project) != PC_OK) {
         return pc_error("Cannot inspect this project. Check paths, links and permissions.\n");
+    }
+    if (strcmp(command, "save") == 0) {
+        if (argc == 2) return pc_save(&project, false);
+        if (argc == 3 && strcmp(target, "--shared") == 0) return pc_save(&project, true);
+        return pc_error("Use pi-context save [--shared].\n");
     }
     pc_config *personal = NULL;
     pc_config *shared = NULL;

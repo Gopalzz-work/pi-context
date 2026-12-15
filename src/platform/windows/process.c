@@ -1,5 +1,8 @@
 #include "../platform.h"
 #include <stdio.h>
+#include <fcntl.h>
+#include <io.h>
+#include <string.h>
 #include <wchar.h>
 #include <windows.h>
 
@@ -89,6 +92,9 @@ int wmain(int argc, wchar_t **argv)
     if (argc > 2 && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[2], -1,
                                          target, PC_PATH, NULL, NULL)) {
         target[0] = '\0';
+    }
+    if (strcmp(command, "save") == 0 && _setmode(_fileno(stdin), O_BINARY) == -1) {
+        return pc_error("Cannot read the save request. Check standard input.\n");
     }
     const int status = pc_dispatch(argc, command, target);
     return status < 0 ? launch(argc, argv) : status;
