@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { comparePrefix } from '../fixtures/replay.ts';
+import { comparePrefix, instructions } from '../fixtures/replay.ts';
 import { mcpServer } from '../fixtures/mcp-server.ts';
 import { withHost } from '../fixtures/pi-host.ts';
 
@@ -142,6 +142,52 @@ test('disabled servers never connect on launch or resume; eager connects and laz
     await probe.close();
   }
 }, 100_000);
+
+for (const mode of ['full', 'compact', 'deferred']) {
+  test(`managed MCP exposure: ${mode} remains callable; disabled tools stay excluded`, async () => {
+    const names = ['pulse', 'blocked'];
+    const server = mcpServer(names);
+    try {
+      await withHost(async ({ cwd, agent, env, wire }) => {
+        mkdirSync(join(cwd, '.pi'));
+        const native = JSON.stringify({ mcpServers: { sample: { url: server.url, exposure: 'direct' } } });
+        writeFileSync(join(agent, 'mcp.json'), native);
+        writeFileSync(join(cwd, '.pi/context.json'), JSON.stringify({ version: 1, resources: {
+          'server:global:sample': { startup: 'eager', exposure: mode === 'full' ? 'deferred' : mode },
+          'tool:global/server/sample:pulse': { exposure: mode === 'full' ? 'full' : 'inherit' },
+          'tool:global/server/sample:blocked': off,
+        } }));
+        const call = { name: 'mcp__sample__pulse', args: {} };
+        for (const run of ['first', 'reverse']) {
+          const start = wire.requests.length;
+          if (mode === 'deferred') wire.replies.push([{ name: 'tool_search', args: { query: 'pulse' } }]);
+          if (mode === 'compact') {
+            wire.replies.push([{ name: 'codemode', args: { code: 'return await api("sample")' } }],
+              [{ name: 'codemode', args: { code: 'return await tools.mcp__sample__pulse({})' } }]);
+          } else wire.replies.push([call]);
+          wire.replies.push([{ name: 'mcp__sample__blocked', args: {} }]);
+          const result = await launch(cwd, env, [...print, '--session-dir', join(agent, run), '--session-id', 'modes', 'test']);
+          expect(result.code).toBe(0);
+          const first = wire.requests[start];
+          const system = JSON.stringify(instructions(first));
+          expect(JSON.stringify(first.tools).includes('amplitude')).toBe(mode === 'full');
+          expect(JSON.stringify(first.tools).includes('mcp__sample__blocked')).toBe(false);
+          expect(system.includes('amplitude')).toBe(false);
+          expect(system.includes('Count one pulse')).toBe(mode === 'compact');
+          if (mode === 'compact') expect(JSON.stringify(wire.requests[start + 1].input).includes('amplitude')).toBe(true);
+          if (mode === 'deferred') expect(JSON.stringify(wire.requests[start + 1].tools).includes('amplitude')).toBe(true);
+          if (start) expect(comparePrefix(wire.requests[0], first)).toBeNull();
+          names.reverse();
+        }
+        expect(server.calls).toEqual(['pulse', 'pulse']);
+        expect(server.counts.connect).toBe(2);
+        expect(readFileSync(join(agent, 'mcp.json'), 'utf8')).toBe(native);
+      });
+    } finally {
+      await server.close();
+    }
+  }, 100_000);
+}
 
 test('native MCP authentication validation runs before a connection', async () => {
   const server = mcpServer();
