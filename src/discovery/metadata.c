@@ -191,10 +191,29 @@ static bool declared(pc_scan scan, const char *dir, yyjson_val *values)
             continue;
         }
         const pc_kind kind = pc_inspect(path);
+        pc_scan specific = scan;
+        const char *sub = path + strlen(dir);
+        if (*sub == '/') ++sub;
+        const char *end = kind == PC_DIRECTORY ? path + strlen(path) : strrchr(path, '/');
+        char source[PC_ID_LIMIT + 1];
+        if (end && end > sub) {
+            const size_t n = (size_t)(end - sub);
+            char folder[PC_ID_LIMIT + 1];
+            if (n > PC_ID_LIMIT) return false;
+            for (size_t i = 0; i < n; ++i) folder[i] = sub[i];
+            folder[n] = '\0';
+            char conventional[32];
+            if (!pc_concat(conventional, sizeof(conventional), (const char *[]){scan.kind, "s", NULL})) return false;
+            if (strcmp(folder, conventional) != 0) {
+                const char *parts[] = {scan.source, "/dir/", folder, NULL};
+                if (!pc_concat(source, sizeof(source), parts)) return false;
+                specific.source = source;
+            }
+        }
         if (kind == PC_FILE) {
-            if (!resource_file(scan, path)) return false;
+            if (!resource_file(specific, path)) return false;
         } else if (kind == PC_DIRECTORY) {
-            if (!pc_scan_dir(scan, path)) return false;
+            if (!pc_scan_dir(specific, path)) return false;
         } else {
             scan.catalog->incomplete = true;
         }

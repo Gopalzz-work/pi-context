@@ -3,7 +3,7 @@
 ## Current state
 
 The branches and commits are local. No PR or release exists.
-Issues #1–#5 and #7 are closed. The launcher resolves native built-in choices and checks both project files.
+Issues #1–#8 are closed. The launcher resolves native built-in choices and checks both project files.
 Use [configuration](configuration.md) for the schema, examples, offline diagnostics and #6 save protocol.
 The launcher still stops before Pi for choices it cannot enforce.
 The management command reports the native state. It is not yet the editor from #17.
@@ -12,17 +12,16 @@ See [compatibility](compatibility.md) for the Windows results and [the specifica
 Pi 1.10.0 connected during inventory in every enabled MCP mode. Reject Lazy.
 An empty or invalid Git marker stops the launcher. Do not use extension visibility as evidence of isolation.
 
-## Resume #8
+## Resume launch enforcement
 
-Check the status of [#6](https://github.com/Gopalzz-work/pi-context/issues/6) before continuing.
-The next independent ticket is [#8](https://github.com/Gopalzz-work/pi-context/issues/8).
-Use the existing worktree `.git/inventory8` on `ticket/8-inventory`.
-Fast-forward it to `integration/pi-context` before editing. Read the issue and its comments.
-Issue #9 depends on #8. Check live GitHub dependencies before assignment.
+Check [#9](https://github.com/Gopalzz-work/pi-context/issues/9) and its dependents before assignment.
+The inventory uses `pc_discover` for metadata, `pc_select` for parent decisions and `list --bindings` for live registrations.
+The Pi 1.10.0 MCP probe in `tests/fixtures/registrations.mjs` measures names at registration.
+Use `extension/bindings.mjs` instead of constructing names from a prefix.
 
-- Read installed metadata without running project code, connecting to servers or installing packages.
-- Distinguish an unknown tool list from an empty one. Preserve unavailable choices on refresh.
-- Keep native resource order. Test two projects and compare the serialized prefix.
+Issues #10–#13 share a launch boundary. Test with the installed Pi SDK in a disposable home.
+Never turn a project file into an explicit trusted command-line extension.
+Reject unsupported choices before execution and preserve the native path for unrestricted sessions.
 
 ## Verification
 
@@ -35,5 +34,6 @@ Windows uses MinGW for the dev preset. For MSVC use the Visual Studio 18 2026 ge
 Run `.git/checker/c-cpp` on the project compilation database. Build yyjson separately through CMake.
 Windows editor diagnostics for POSIX-only sources lack the Linux headers. Verify those sources in WSL.
 WSL Ubuntu 26.04 passed the C tests with Clang ASan and UBSan.
-Node and Bun were not on that distribution's PATH. Linux Pi integration and manual testing remain open.
+Ubuntu has Bun at `~/.bun/bin/bun`, but Linux Node and Pi 1.10.0 were not found.
+Linux Pi integration and manual testing remain open.
 Use synthetic loopback data only. Live provider tests and publishing require separate approval.

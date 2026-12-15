@@ -1,6 +1,8 @@
-export function mcpServer() {
+import { serve } from 'bun';
+
+export function mcpServer(names = ['pulse']) {
   const counts = { requests: 0, connect: 0, list: 0, call: 0 };
-  const server = Bun.serve({
+  const server = serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
       counts.requests++;
@@ -17,10 +19,10 @@ export function mcpServer() {
           });
         case 'tools/list':
           counts.list++;
-          return reply({ tools: [{
-            name: 'pulse', description: 'Count one pulse',
+          return reply({ tools: names.map(name => ({
+            name, description: 'Count one pulse',
             inputSchema: { type: 'object', properties: { amplitude: { type: 'number' } } },
-          }] });
+          })) });
         case 'tools/call':
           counts.call++;
           return reply({ content: [{ type: 'text', text: 'counted' }] });

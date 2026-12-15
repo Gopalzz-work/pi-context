@@ -37,7 +37,7 @@ endforeach()
 configure_file(src/platform/paths.h.in paths.h @ONLY)
 
 add_library(pi_context_core src/core/root.c src/platform/${platform}/files.c
-  src/config/config.c src/config/native.c src/core/resolve.c
+  src/config/config.c src/config/native.c src/core/resolve.c src/core/selection.c
   src/platform/${platform}/directory.c src/discovery/catalog.c
   src/discovery/metadata.c src/discovery/report.c src/discovery/bindings.c)
 target_link_libraries(pi_context_core PRIVATE yyjson)

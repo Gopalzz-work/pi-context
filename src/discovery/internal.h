@@ -12,6 +12,8 @@ typedef struct {
     size_t depth;
 } pc_scan;
 
+bool pc_select(pc_catalog *catalog);
+bool pc_link_saved(pc_catalog *catalog);
 bool pc_bindings(pc_catalog *catalog, const char *bytes, size_t size);
 bool pc_concat(char *out, size_t capacity, const char *const parts[]);
 pc_resource *pc_add(pc_scan scan, const char *name, bool available, const char *path);

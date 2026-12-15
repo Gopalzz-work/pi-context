@@ -81,7 +81,9 @@ static bool builtins(pc_catalog *catalog)
     const char *const tools[] = {"read", "bash", "edit", "write", "grep", "find", "ls", "powershell"};
     pc_scan scan = {.catalog = catalog, .source = "builtin", .kind = "tool"};
     for (size_t i = 0; i < sizeof(tools) / sizeof(tools[0]); ++i) {
-        if (!pc_add(scan, tools[i], true, NULL)) return false;
+        pc_resource *builtin = pc_add(scan, tools[i], true, NULL);
+        if (!builtin || !pc_concat(builtin->registered, sizeof(builtin->registered),
+                                   (const char *[]){tools[i], NULL})) return false;
     }
     scan.kind = "extension";
     pc_resource *manager = pc_add(scan, "pi-context", true, NULL);
@@ -161,7 +163,7 @@ bool pc_discover(pc_catalog *catalog, const pc_layers *layers, const char *bindi
             !pc_resolve(&inputs, item->id, &item->decision)) return false;
         if (item->protected_resource) item->decision.state = (pc_winner){PC_ENABLED, PC_DEFAULT};
     }
-    return true;
+    return pc_select(catalog);
 }
 
 void pc_catalog_free(pc_catalog *catalog)

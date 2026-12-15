@@ -12,6 +12,7 @@ typedef struct {
     size_t tools;
     bool measured;
     char *path;
+    const char *blocked_by;
     bool available, ambiguous, dynamic, protected_resource;
     pc_value native;
     pc_decision decision;
@@ -29,5 +30,6 @@ typedef struct {
 bool pc_discover(pc_catalog *catalog, const pc_layers *layers, const char *bindings, size_t size);
 void pc_catalog_free(pc_catalog *catalog);
 const pc_resource *pc_catalog_find(const pc_catalog *catalog, const char *id);
+const char *pc_effective(const pc_resource *item);
 bool pc_report(const pc_catalog *catalog, bool json);
 #endif

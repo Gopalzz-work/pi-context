@@ -39,6 +39,17 @@ The bridge can pipe a JSON map to `list --bindings`. Keys are parent IDs and val
 from original names to measured registration names. An empty map means a measured empty list.
 The command does not cache this input, interpret it as authority to launch, or accept tool arguments.
 
+## Resource identity
+
+Use `explain <name>` for an exact short name or a full ID. If the name is ambiguous, choose one of the listed IDs.
+For example, `tool:global/server/example:check` belongs to `server:global:example`.
+A package member uses a source such as `global/pkg/extras`. IDs do not include checkout paths.
+A registered name is not a portable ID. The Pi adapter records the actual name at registration.
+
+Read `state` for the resolved preference and `effective` for the result after parent checks.
+A disabled package, extension or server blocks its children. The `blockedBy` field identifies the parent.
+Selecting a child cannot enable its parent. A category default is a preference, not a parent.
+
 ## Save protocol for editors
 
 Start `pi-context save` in the project for personal overrides. Only `save --shared` selects the shared file.

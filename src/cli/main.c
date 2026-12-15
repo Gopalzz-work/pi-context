@@ -55,19 +55,46 @@ static int load(const pc_project *project, bool personal, pc_config **out)
     return pc_error(". Check the file against the version 1 format.\n");
 }
 
-static int explain(const pc_layers *layers, const char *target)
+static int describe(const pc_catalog *catalog, const pc_layers *layers, const char *target)
 {
-    pc_layers inputs = *layers;
-    if (pc_native_choices(target, &inputs) != PC_VALID) {
-        return pc_error("Cannot read native settings. Check the agent directory and native JSON files.\n");
+    const pc_resource *found = NULL;
+    const bool qualified = strchr(target, ':') != NULL;
+    size_t matches = 0;
+    for (size_t i = 0; i < catalog->count; ++i) {
+        const pc_resource *item = &catalog->items[i];
+        const char *candidate = qualified ? item->id : strrchr(item->id, ':') + 1;
+        if (strcmp(candidate, target) != 0) continue;
+        found = item;
+        ++matches;
+    }
+    if (matches > 1 || (found && found->ambiguous)) {
+        if (fputs("Ambiguous resource. Check these qualified IDs:\n", stderr) == EOF) return 3;
+        for (size_t i = 0; i < catalog->count; ++i) {
+            const char *id = catalog->items[i].id;
+            if (strcmp(qualified ? id : strrchr(id, ':') + 1, target) == 0 &&
+                (fputs(id, stderr) == EOF || fputc('\n', stderr) == EOF)) return 3;
+        }
+        return 2;
     }
     pc_decision d;
-    if (!pc_resolve(&inputs, target, &d)) return pc_error("Specify a qualified kind:source:name ID.\n");
-    return printf("%s\nstate: %s (%s)\nexposure: %s (%s)\nstartup: %s (%s)\n"
-                  "Offline selection only. Native tool defaults describe initial activation, not execution restrictions.\n", target,
-                  pc_value_name(d.state.value), pc_layer_name(d.state.layer),
+    if (found) d = found->decision;
+    else if (!qualified || !pc_resolve(layers, target, &d)) return pc_error("Specify a qualified kind:source:name ID.\n");
+    return printf("%s\nstate: %s (%s)\nexposure: %s (%s)\nstartup: %s (%s)\neffective: %s%s%s\n"
+                  "Offline selection only. Native tool defaults describe initial activation, not execution restrictions.\n",
+                  found ? found->id : target, pc_value_name(d.state.value), pc_layer_name(d.state.layer),
                   pc_value_name(d.exposure.value), pc_layer_name(d.exposure.layer),
-                  pc_value_name(d.startup.value), pc_layer_name(d.startup.layer)) < 0 ? 3 : 0;
+                  pc_value_name(d.startup.value), pc_layer_name(d.startup.layer),
+                  found ? pc_effective(found) : "unavailable", found && found->blocked_by ? " by " : "",
+                  found && found->blocked_by ? found->blocked_by : "") < 0 ? 3 : 0;
+}
+
+static int explain(const pc_layers *layers, const char *target)
+{
+    pc_catalog catalog = {0};
+    const int code = pc_discover(&catalog, layers, NULL, 0) ? describe(&catalog, layers, target) :
+        pc_error("Cannot read inventory. Check native metadata and paths.\n");
+    pc_catalog_free(&catalog);
+    return code;
 }
 
 static int check_rules(const pc_config *config, const char *name)

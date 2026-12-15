@@ -16,6 +16,8 @@ static bool row(yyjson_mut_doc *doc, yyjson_mut_val *rows, const pc_resource *it
            yyjson_mut_obj_add_strn(doc, obj, "source", source, (size_t)(name - source) - 1) &&
            yyjson_mut_obj_add_str(doc, obj, "name", name) &&
            yyjson_mut_obj_add_str(doc, obj, "parent", item->parent) &&
+           yyjson_mut_obj_add_str(doc, obj, "effective", pc_effective(item)) &&
+           yyjson_mut_obj_add_str(doc, obj, "blockedBy", item->blocked_by ? item->blocked_by : "") &&
            yyjson_mut_obj_add_bool(doc, obj, "available", item->available) &&
            yyjson_mut_obj_add_bool(doc, obj, "ambiguous", item->ambiguous) &&
            yyjson_mut_obj_add_bool(doc, obj, "protected", item->protected_resource) &&
@@ -50,8 +52,8 @@ bool pc_report(const pc_catalog *catalog, bool json)
     for (size_t i = 0; i < catalog->count; ++i) {
         const pc_resource *item = &catalog->items[i];
         const pc_winner state = item->decision.state;
-        if (printf("%s: %s (%s)%s%s%s\n", item->id, pc_value_name(state.value), pc_layer_name(state.layer),
-                   item->available ? "" : " unavailable", item->ambiguous ? " ambiguous" : "",
+        if (printf("%s: %s (%s)%s%s%s\n", item->id, pc_effective(item), pc_layer_name(state.layer),
+                   item->blocked_by ? " by " : "", item->blocked_by ? item->blocked_by : "",
                    item->dynamic && !item->measured ? " tools unknown" : "") < 0) return false;
     }
     return !catalog->incomplete || puts("Some native paths could not be inventoried.") >= 0;
