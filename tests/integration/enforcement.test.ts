@@ -228,6 +228,27 @@ test('native MCP name collisions and long aliases obey the original tool ID', as
   }
 }, 85_000);
 
+test('MCP resource tools obey their own built-in owner without blocking sibling calls', async () => {
+  const server = mcpServer(['pulse'], true);
+  try {
+    await withHost(async ({ agent, cwd, wire, env }) => {
+      mkdirSync(join(cwd, '.pi'));
+      writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: { sample: { url: server.url, exposure: 'direct' } } }));
+      writeFileSync(join(cwd, '.pi/context.json'), JSON.stringify({ version: 1, resources: {
+        'tool:builtin/extension/mcp:read_mcp_resource': off,
+      } }));
+      wire.replies.push([{ name: 'list_mcp_resources', args: { server: 'sample' } }],
+        [{ name: 'read_mcp_resource', args: { server: 'sample', uri: 'demo://test' } }]);
+      expect((await launch(cwd, env, [...print, '--no-session', 'test'])).code).toBe(0);
+      expect(server.calls).toContain('list_mcp_resources');
+      expect(server.calls).not.toContain('read_mcp_resource');
+      expect(JSON.stringify(wire.requests[0].tools)).not.toContain('"name":"read_mcp_resource"');
+    });
+  } finally {
+    await server.close();
+  }
+}, 55_000);
+
 test('built-in exclusions, duplicate registrations and package exceptions are enforced before a turn', async () => {
   const server = mcpServer();
   try {
