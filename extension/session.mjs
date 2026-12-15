@@ -1,4 +1,24 @@
 import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+
+export function pathKey(path) {
+  const absolute = resolve(path);
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+}
+
+export function guardDirectory(sdk) {
+  // Reject different directory spellings, including on case-sensitive NTFS.
+  // Do not use the case-folded resource key as a project identity.
+  const cwd = resolve(process.cwd());
+  const create = sdk.SettingsManager.create;
+  sdk.SettingsManager.create = function (directory, ...rest) {
+    if (resolve(directory ?? process.cwd()) !== cwd) {
+      process.stderr.write('pi-context: The session belongs to another directory. Launch from that directory instead.\n');
+      process.exit(2);
+    }
+    return create.call(this, directory, ...rest);
+  };
+}
 
 function choices(item) {
   return item ? [item.state, item.exposure, item.startup].join('/') : 'absent';
@@ -55,10 +75,20 @@ function historicalNames(branch) {
 export function sessionGuard(stop) {
   const projections = new Map();
   return pi => {
+    // Tree navigation can change history without changing the session ID.
+    pi.on('session_tree', (_event, ctx) => {
+      projections.delete(ctx.sessionManager.getSessionId());
+    });
+    pi.on('session_start', (event, ctx) => {
+      if (event.reason === 'resume' || event.reason === 'fork') {
+        projections.delete(ctx.sessionManager.getSessionId());
+      }
+    });
     // Check after native startup so the registry includes direct MCP tools.
     // Recheck on branch changes, including those with no process restart.
     pi.on('before_agent_start', (event, ctx) => {
-      const previous = historicalNames(ctx.sessionManager.getBranch());
+      const branch = ctx.sessionManager.getBranch();
+      const previous = historicalNames(branch);
       const active = new Set(pi.getActiveTools());
       const hidden = new Set(event.systemPromptOptions.hiddenTools ?? []);
       const id = ctx.sessionManager.getSessionId();
@@ -67,6 +97,15 @@ export function sessionGuard(stop) {
       // prove the projection only for turns observed in this process.
       if (initial && (initial.size !== hidden.size || [...initial].some(name => !hidden.has(name)))) {
         stop('The hidden tool set changed. Start a fresh session with --no-session.');
+      }
+      if (!initial && previous.has('codemode')) {
+        // Pi records the rendered section, but not a hidden-set fingerprint.
+        // Never replay a different projection against the old declarations.
+        const last = branch.findLast(entry => entry.type === 'message' && entry.message.role === 'system' &&
+          Object.hasOwn(entry.message.sections ?? {}, 'codemode'));
+        if ((last?.message.sections.codemode ?? null) !== (event.systemPromptOptions.sections.codemode ?? null)) {
+          stop('Cannot confirm the prior codemode projection. Start a fresh session with --no-session.');
+        }
       }
       if (!initial) projections.set(id, hidden);
       for (const name of previous) {

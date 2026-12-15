@@ -79,3 +79,23 @@ Do not change the pin without repeating the startup, reload, resume and tool pro
   permitted sibling to run. A missing declaration by itself is not evidence of isolation.
 
 Keep changes local. These tests use synthetic providers and do not establish production readiness.
+
+## Release evidence (#18)
+
+The Windows tests used Node 26.13.1, Bun 1.4.4 and Pi 1.10.0.
+Both launcher paths use the SDK CLI entry. The extra selection filters apply only when required.
+The launcher refuses a session whose directory differs from the launch directory.
+On Windows, resource aliases that differ only by case cannot compete for one path.
+The `--no-approve` path requests an untrusted plan before the first managed pass.
+A change in the historical codemode projection can block a resume even after all saved choices are removed.
+
+The Windows suite passed 67/67 on the final runtime changes, without reruns.
+Earlier development runs had child timeouts during concurrent verification. The affected tests passed in isolation.
+MinGW GCC 16.2 and MSVC 19.51 each passed 4/4 CTests. On WSL Ubuntu 26.04,
+GCC 15.2 and Clang 21.1 with ASan and UBSan each passed 5/5 CTests.
+Clang-tidy and Cppcheck passed for project entries on both systems. The Linux directory walker
+has one local clang-tidy exception: the single-threaded walker owns its directory stream exclusively.
+No vendor files were changed to satisfy project coding rules.
+
+**Not verified:** Linux Pi integration and the manual terminal menu procedure on each platform.
+These are required release gates. See [verification](verification.md).

@@ -57,7 +57,7 @@ static int launch(int argc, wchar_t **argv, bool managed)
     wchar_t node[PC_PATH];
     wchar_t path[PC_PATH];
     if (!path_argument(&line, pc_node, node) || !path_argument(&line, managed ? PC_BOOT : PC_NATIVE_BOOT, path) ||
-        !path_argument(&line, managed ? PC_SDK : pc_cli, path) ||
+        !path_argument(&line, PC_SDK, path) ||
         !path_argument(&line, PC_SELF, path)) {
         return pc_error("Invalid build paths. Check the CMake configuration.\n");
     }

@@ -10,19 +10,20 @@ static int pc_launch(int argc, char **argv, bool managed)
     if (argc < 1 || (size_t)argc > SIZE_MAX / sizeof(char *) - 4) {
         return 2;
     }
-    char **args = calloc((size_t)argc + 4, sizeof(*args));
+    char **args = (char **)calloc((size_t)argc + 4, sizeof(*args));
     if (!args) {
         return 2;
     }
     args[0] = PC_NODE;
     args[1] = managed ? PC_BOOT : PC_NATIVE_BOOT;
-    args[2] = managed ? PC_SDK : PC_CLI;
+    args[2] = PC_SDK;
     args[3] = PC_SELF;
     for (int i = 1; i < argc; ++i) {
         args[(size_t)i + 3] = argv[i];
     }
-    execv(PC_NODE, args);
-    free(args);
+    /* A return means that the executable did not start. */
+    (void)execv(PC_NODE, args);
+    free((void *)args);
     return pc_error("Cannot start Pi. Check the configured Node executable.\n");
 }
 

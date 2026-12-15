@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { pathKey } from './session.mjs';
 
 export function selectedTools(sdk, plan, bindings, stop) {
   const files = new Map();
@@ -7,7 +7,7 @@ export function selectedTools(sdk, plan, bindings, stop) {
     files.clear();
     owners.clear();
     for (const item of plan.resources) {
-      if (item.kind === 'extension' && item.path) files.set(resolve(item.path), item);
+      if (item.kind === 'extension' && item.path) files.set(pathKey(item.path), item);
       if (item.kind === 'extension' && item.source === 'builtin') {
         files.set(`builtin:${item.name}`, item);
       }
@@ -55,7 +55,7 @@ export function selectedTools(sdk, plan, bindings, stop) {
   // Remove the definition here, before Pi builds wrappers for nested callers.
   proto.getAllRegisteredTools = function () {
     return native.call(this).filter(({ definition, sourceInfo }) => {
-      const owner = files.get(sourceInfo.path) ?? files.get(resolve(sourceInfo.path));
+      const owner = files.get(sourceInfo.path) ?? files.get(pathKey(sourceInfo.path));
       if (!owner) return plan.defaults.tool !== 'disabled';
       if (owner.id === 'extension:builtin:mcp') {
         for (const [parent, registrations] of Object.entries(bindings)) {

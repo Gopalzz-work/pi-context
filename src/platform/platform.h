@@ -6,7 +6,6 @@
 
 /* Trusted paths fixed by CMake, never read from project settings. */
 extern const char pc_node[];
-extern const char pc_cli[];
 extern const char pc_bridge[];
 
 typedef enum { PC_ABSENT, PC_DIRECTORY, PC_FILE, PC_INVALID } pc_kind;

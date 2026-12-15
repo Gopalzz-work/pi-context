@@ -9,9 +9,22 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* POSIX environ is a null-terminated vector of NAME=VALUE entries.
+ * The launcher is single-threaded and never mutates the inherited vector. */
+extern char **environ;
+
+static const char *environment(const char *name)
+{
+    const size_t n = strlen(name);
+    for (char *const *entry = environ; entry && *entry; ++entry) {
+        if (strncmp(*entry, name, n) == 0 && (*entry)[n] == '=') return *entry + n + 1;
+    }
+    return NULL;
+}
+
 pc_status pc_home(char path[PC_PATH])
 {
-    const char *home = getenv("HOME");
+    const char *home = environment("HOME");
     if (!home || !*home || strlen(home) >= PC_PATH) return PC_PATH_ERROR;
     for (size_t i = 0; i < PC_PATH; ++i) {
         path[i] = home[i];
@@ -22,14 +35,14 @@ pc_status pc_home(char path[PC_PATH])
 
 pc_status pc_agent_dir(char path[PC_PATH])
 {
-    const char *dir = getenv("PI_CODING_AGENT_DIR");
+    const char *dir = environment("PI_CODING_AGENT_DIR");
     if (dir && *dir && *dir != '~') {
         const size_t n = strlen(dir);
         if (n >= PC_PATH) return PC_PATH_ERROR;
         for (size_t i = 0; i <= n; ++i) path[i] = dir[i];
         return PC_OK;
     }
-    const char *home = getenv("HOME");
+    const char *home = environment("HOME");
     if (!home || !*home || (dir && *dir && dir[1] != '/')) return PC_PATH_ERROR;
     return pc_join(path, home, dir && *dir ? dir + 2 : ".pi/agent") ? PC_OK : PC_PATH_ERROR;
 }
@@ -112,11 +125,12 @@ static int git_status(const char *directory, char *const args[])
             chdir(directory) != 0) {
             _exit(127);
         }
-        execv(PC_GIT, args);
+        /* A successful exec never returns. */
+        (void)execv(PC_GIT, args);
         _exit(127);
     }
     int status = 0;
-    pid_t waited;
+    pid_t waited = -1;
     do {
         waited = waitpid(pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
@@ -143,8 +157,8 @@ static pc_visibility visibility(const char *root, bool temp)
 
 pc_visibility pc_visibility_of(const char *root)
 {
-    if (getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_INDEX_FILE") ||
-        getenv("GIT_COMMON_DIR")) return PC_UNKNOWN;
+    if (environment("GIT_DIR") || environment("GIT_WORK_TREE") || environment("GIT_INDEX_FILE") ||
+        environment("GIT_COMMON_DIR")) return PC_UNKNOWN;
     const pc_visibility personal = visibility(root, false);
     return personal == PC_IGNORED ? visibility(root, true) : personal;
 }

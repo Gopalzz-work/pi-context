@@ -10,7 +10,6 @@
 #include <string.h>
 
 const char pc_node[] = PC_NODE;
-const char pc_cli[] = PC_CLI;
 const char pc_bridge[] = PC_BRIDGE;
 
 int pc_error(const char *message)
@@ -147,9 +146,6 @@ static int check_rules(const pc_config *config, const char *name, bool *managed)
 static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
 {
     int status = 0;
-    if (pc_inspect(PC_SDK) != PC_FILE || pc_inspect(PC_BOOT) != PC_FILE) {
-        return pc_error("Missing managed adapter. Check the CMake paths.\n");
-    }
     pc_catalog catalog = {.runtime_trust = trust};
     if (!pc_discover(&catalog, layers, NULL, 0) || catalog.incomplete) {
         status = pc_error("Incomplete inventory. Review project trust, paths and package metadata.\n");
@@ -218,7 +214,8 @@ static int decide(const pc_layers *layers, const char *command, int argc, const 
     int status = check_rules(layers->personal, ".pi/context.local.json", &managed);
     if (!status) status = check_rules(layers->shared, ".pi/context.json", &managed);
     if (status) return status;
-    if (pc_inspect(pc_bridge) != PC_FILE || pc_inspect(pc_cli) != PC_FILE) {
+    if (pc_inspect(pc_bridge) != PC_FILE || pc_inspect(PC_SDK) != PC_FILE ||
+        pc_inspect(managed ? PC_BOOT : PC_NATIVE_BOOT) != PC_FILE) {
         return pc_error("Pi or its management bridge is missing. Check the build paths.\n");
     }
     pc_value trust = PC_INHERIT;

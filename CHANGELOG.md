@@ -4,6 +4,8 @@
 
 ### Added
 
+- Added the searchable editor, pending-restart status, declaration estimates, MCP exposure modes and replay checks.
+- Added the [release checklist](docs/verification.md) and a disposable manual menu fixture.
 - Added read-only discovery, qualified identities, parent restrictions and Pi 1.10.0 launch enforcement.
 
 - Added shared and personal choices, offline `doctor` and `explain`, and the [save protocol](docs/configuration.md).

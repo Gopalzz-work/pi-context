@@ -1,9 +1,8 @@
 // One Node process per managed launch. These hooks affect this SDK instance only.
-import { exposeSession, sessionGuard } from './session.mjs';
+import { exposeSession, sessionGuard, guardDirectory, pathKey } from './session.mjs';
 import { selectedTools } from './tools.mjs';
 import { managedMcp } from './mcp.mjs';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const [, , sdkPath, launcher, ...args] = process.argv;
@@ -36,10 +35,7 @@ function checkArguments(sdk) {
   if (['install', 'remove', 'update', 'config', 'list', 'auth'].includes(args[0])) {
     stop('Package and account management are not managed launches.');
   }
-}
-
-function key(path) {
-  return resolve(path);
+  return parsed;
 }
 
 // Pi resolves native entries in trust order before it imports any of them.
@@ -53,7 +49,7 @@ function enforceFiles(sdk, plan, tools) {
     for (const item of plan.resources) {
       if (item.kind === 'extension' && item.source === 'builtin') builtins.set(`builtin:${item.name}`, item);
       if (!item.path || item.kind === 'package') continue;
-      const path = key(item.path);
+      const path = pathKey(item.path);
       if (allowed.has(path) && allowed.get(path).id !== item.id) stop('Conflicting identities for one resource path.');
       allowed.set(path, item);
     }
@@ -84,7 +80,7 @@ function enforceFiles(sdk, plan, tools) {
     for (const kind of ['skill', 'prompt', 'theme']) {
       const field = `${kind}Paths`;
       filtered[field] = (paths[field] ?? []).filter(entry => {
-        const item = allowed.get(key(entry.path));
+        const item = allowed.get(pathKey(entry.path));
         return item?.kind === kind && item.effective === 'enabled';
       });
     }
@@ -100,7 +96,7 @@ function enforceFiles(sdk, plan, tools) {
       if (!Array.isArray(list)) stop('Unsupported Pi resource inventory.');
       for (const entry of list) {
         const item = kind === 'extension' && entry.path.startsWith('builtin:')
-          ? builtins.get(entry.path) : allowed.get(key(entry.path));
+          ? builtins.get(entry.path) : allowed.get(pathKey(entry.path));
         entry.enabled = item?.kind === kind && item.effective === 'enabled' &&
           (entry.enabled || ['personal', 'personal default', 'shared', 'shared default'].includes(item.layer));
       }
@@ -109,11 +105,12 @@ function enforceFiles(sdk, plan, tools) {
   };
 }
 
-const plan = readPlan();
 process.env.PI_OFFLINE = '1';
 const sdk = await import(pathToFileURL(sdkPath).href);
 if (sdk.VERSION !== '1.10.0') stop('Unsupported Pi version. Use Pi 1.10.0.');
-checkArguments(sdk);
+guardDirectory(sdk);
+const parsed = checkArguments(sdk);
+const plan = parsed.projectTrustOverride === false ? readPlan('untrusted') : readPlan();
 // Pi asks for the theme after resolving project trust. Do not capture a
 // pre-trust theme or call setTheme(), which writes native settings.
 const settings = sdk.SettingsManager.prototype;

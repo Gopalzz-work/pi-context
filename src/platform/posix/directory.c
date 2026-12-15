@@ -16,6 +16,9 @@ bool pc_each(const char *dir, pc_visit visit, void *context)
     bool ok = true;
     while (ok) {
         errno = 0;
+        /* The stream is local to this call. No thread or callback shares it.
+         * Keep O_NOFOLLOW and bounded streaming instead of allocating a directory listing. */
+        // NOLINTNEXTLINE(concurrency-mt-unsafe)
         const struct dirent *entry = readdir(stream);
         if (!entry) {
             ok = errno == 0;
