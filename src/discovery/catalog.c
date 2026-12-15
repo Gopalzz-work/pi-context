@@ -166,6 +166,15 @@ bool pc_discover(pc_catalog *catalog, const pc_layers *layers, const char *bindi
         inputs.defaults.state = item->native;
         if (pc_native_choices(item->id, &inputs) != PC_VALID ||
             !pc_resolve(&inputs, item->id, &item->decision)) return false;
+        item->personal_default = pc_lookup(layers->personal, item->id, true);
+        item->shared_default = pc_lookup(layers->shared, item->id, true);
+        item->personal = pc_lookup(layers->personal, item->id, false);
+        item->shared = pc_lookup(layers->shared, item->id, false);
+        inputs.personal = NULL;
+        inputs.shared = NULL;
+        pc_decision inherited;
+        if (!pc_resolve(&inputs, item->id, &inherited)) return false;
+        item->inherited = inherited.state.value;
         if (item->protected_resource) item->decision.state = (pc_winner){PC_ENABLED, PC_DEFAULT};
     }
     return pc_select(catalog);

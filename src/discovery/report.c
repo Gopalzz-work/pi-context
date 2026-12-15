@@ -5,6 +5,69 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char *pc_limitation(const pc_resource *item)
+{
+    if (item->unsupported) return item->unsupported;
+    if (item->ambiguous) return "ambiguous registration";
+    if (item->protected_resource) return "protected";
+    return "none";
+}
+
+static bool choice(yyjson_mut_doc *doc, yyjson_mut_val *obj, pc_choice c)
+{
+    return obj && yyjson_mut_obj_add_str(doc, obj, "state", pc_value_name(c.state)) &&
+           yyjson_mut_obj_add_str(doc, obj, "exposure", pc_value_name(c.exposure)) &&
+           yyjson_mut_obj_add_str(doc, obj, "startup", pc_value_name(c.startup));
+}
+
+/* Compare identical sets of known declarations. Exclude unknowns on both sides.
+ * This is a size heuristic, not a tokenizer or a cache-hit prediction. */
+typedef struct {
+    size_t known, unknown, selected, full;
+    bool partial;
+} estimate;
+
+static estimate measure(const pc_catalog *catalog)
+{
+    estimate sum = {.partial = catalog->incomplete};
+    for (size_t i = 0; i < catalog->count; ++i) {
+        const pc_resource *item = &catalog->items[i];
+        if (item->dynamic && !item->measured) sum.partial = true;
+        if (strncmp(item->id, "tool:", 5) != 0) continue;
+        const pc_value mode = item->decision.exposure.value;
+        const bool omitted = item->decision.state.value == PC_DISABLED || item->blocked_by || mode == PC_DEFERRED;
+        if (!item->full_bytes || item->unsupported || item->ambiguous || !item->available ||
+            (!omitted && (mode == PC_INHERIT || (mode == PC_COMPACT && !item->compact_bytes)))) {
+            ++sum.unknown;
+            continue;
+        }
+        ++sum.known;
+        sum.full += (item->full_bytes + 3) / 4;
+        if (!omitted) {
+            const size_t bytes = mode == PC_COMPACT ? item->compact_bytes : item->full_bytes;
+            sum.selected += (bytes + 3) / 4;
+        }
+    }
+    return sum;
+}
+
+static bool estimate_json(yyjson_mut_doc *doc, yyjson_mut_val *root, estimate sum)
+{
+    yyjson_mut_val *obj = yyjson_mut_obj_add_obj(doc, root, "estimate");
+    if (!obj || !yyjson_mut_obj_add_str(doc, obj, "label", "Estimated declaration tokens (bytes / 4)") ||
+        !yyjson_mut_obj_add_bool(doc, obj, "complete", !sum.partial && !sum.unknown) ||
+        !yyjson_mut_obj_add_uint(doc, obj, "knownTools", sum.known) ||
+        !yyjson_mut_obj_add_uint(doc, obj, "unknownTools", sum.unknown)) return false;
+    if (!sum.known) {
+        return yyjson_mut_obj_add_null(doc, obj, "fullTokens") &&
+               yyjson_mut_obj_add_null(doc, obj, "selectedTokens") &&
+               yyjson_mut_obj_add_null(doc, obj, "savedTokens");
+    }
+    return yyjson_mut_obj_add_uint(doc, obj, "fullTokens", sum.full) &&
+           yyjson_mut_obj_add_uint(doc, obj, "selectedTokens", sum.selected) &&
+           yyjson_mut_obj_add_sint(doc, obj, "savedTokens", (int64_t)sum.full - (int64_t)sum.selected);
+}
+
 static bool row(yyjson_mut_doc *doc, yyjson_mut_val *rows, const pc_resource *item, bool plan)
 {
     const char *source = strchr(item->id, ':') + 1;
@@ -19,6 +82,14 @@ static bool row(yyjson_mut_doc *doc, yyjson_mut_val *rows, const pc_resource *it
            yyjson_mut_obj_add_strn(doc, obj, "source", source, (size_t)(name - source) - 1) &&
            yyjson_mut_obj_add_str(doc, obj, "name", name) &&
            yyjson_mut_obj_add_str(doc, obj, "parent", item->parent) &&
+           choice(doc, yyjson_mut_obj_add_obj(doc, obj, "personalDefault"), item->personal_default) &&
+           choice(doc, yyjson_mut_obj_add_obj(doc, obj, "sharedDefault"), item->shared_default) &&
+           choice(doc, yyjson_mut_obj_add_obj(doc, obj, "personal"), item->personal) &&
+           choice(doc, yyjson_mut_obj_add_obj(doc, obj, "shared"), item->shared) &&
+           yyjson_mut_obj_add_str(doc, obj, "inherited", pc_value_name(item->inherited)) &&
+           yyjson_mut_obj_add_str(doc, obj, "limitation", pc_limitation(item)) &&
+           yyjson_mut_obj_add_str(doc, obj, "exposureLayer", pc_layer_name(d.exposure.layer)) &&
+           yyjson_mut_obj_add_str(doc, obj, "startupLayer", pc_layer_name(d.startup.layer)) &&
            yyjson_mut_obj_add_str(doc, obj, "effective", pc_effective(item)) &&
            yyjson_mut_obj_add_str(doc, obj, "blockedBy", item->blocked_by ? item->blocked_by : "") &&
            yyjson_mut_obj_add_bool(doc, obj, "available", item->available) &&
@@ -55,6 +126,7 @@ static bool report_json(const pc_catalog *catalog, const pc_layers *layers)
     yyjson_mut_val *rows = yyjson_mut_obj_add_arr(doc, root, "resources");
     bool ok = rows && yyjson_mut_obj_add_bool(doc, root, "incomplete", catalog->incomplete) &&
               yyjson_mut_obj_add_bool(doc, root, "trusted", catalog->trusted);
+    if (ok) ok = estimate_json(doc, root, measure(catalog));
     if (ok && layers) ok = categories(doc, root, layers);
     for (size_t i = 0; ok && i < catalog->count; ++i) ok = row(doc, rows, &catalog->items[i], layers != NULL);
     char *out = ok ? yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, NULL) : NULL;
@@ -79,5 +151,10 @@ bool pc_report(const pc_catalog *catalog, bool json)
                    item->blocked_by ? " by " : "", item->blocked_by ? item->blocked_by : "",
                    item->dynamic && !item->measured ? " tools unknown" : "") < 0) return false;
     }
+    const estimate sum = measure(catalog);
+    if (!sum.known) {
+        if (puts("Estimated declaration tokens: unknown. No comparable schema sizes.") < 0) return false;
+    } else if (printf("Estimated declaration tokens: %zu selected, %zu Full (%zu known tools)%s.\n",
+                      sum.selected, sum.full, sum.known, sum.partial || sum.unknown ? ", incomplete" : "") < 0) return false;
     return !catalog->incomplete || puts("Some native paths could not be inventoried.") >= 0;
 }

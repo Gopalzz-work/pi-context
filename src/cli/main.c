@@ -79,6 +79,11 @@ static int describe(const pc_catalog *catalog, const pc_layers *layers, const ch
     pc_decision d;
     if (found) d = found->decision;
     else if (!qualified || !pc_resolve(layers, target, &d)) return pc_error("Specify a qualified kind:source:name ID.\n");
+    if (found && printf("personal: %s/%s/%s\nshared: %s/%s/%s\ninherited: %s\nlimitation: %s\n",
+                        pc_value_name(found->personal.state), pc_value_name(found->personal.exposure),
+                        pc_value_name(found->personal.startup), pc_value_name(found->shared.state),
+                        pc_value_name(found->shared.exposure), pc_value_name(found->shared.startup),
+                        pc_value_name(found->inherited), pc_limitation(found)) < 0) return 3;
     return printf("%s\nstate: %s (%s)\nexposure: %s (%s)\nstartup: %s (%s)\neffective: %s%s%s\n"
                   "Offline selection only. Native tool defaults describe initial activation, not execution restrictions.\n",
                   found ? found->id : target, pc_value_name(d.state.value), pc_layer_name(d.state.layer),
@@ -139,30 +144,6 @@ static int check_rules(const pc_config *config, const char *name, bool *managed)
     }
 }
 
-static int check_exposure(const pc_catalog *catalog, const pc_resource *item)
-{
-    const pc_value mode = item->decision.exposure.value;
-    if (mode == PC_INHERIT || item->blocked_by || item->decision.state.value == PC_DISABLED) return 0;
-    if (!rule_kind(item->id, "server") && !rule_kind(item->parent, "server")) {
-        return pc_error("Exposure requires a known MCP server. Use inherit for other tools.\n");
-    }
-    const pc_resource *mcp = pc_catalog_find(catalog, "extension:builtin:mcp");
-    if (!mcp || mcp->decision.state.value == PC_DISABLED) {
-        return pc_error("MCP is disabled. Remove the exposure choice or enable MCP.\n");
-    }
-    if (mode == PC_FULL) return 0;
-    const char *provider = mode == PC_COMPACT ? "extension:builtin:codemode" : "extension:builtin:tool-search";
-    const char *tool = mode == PC_COMPACT ? "tool:builtin/extension/codemode:codemode" :
-                                         "tool:builtin/extension/tool-search:tool_search";
-    const pc_resource *extension = pc_catalog_find(catalog, provider);
-    const pc_resource *discovery = pc_catalog_find(catalog, tool);
-    if (!extension || extension->decision.state.value == PC_DISABLED ||
-        (discovery && discovery->decision.state.value == PC_DISABLED)) {
-        return pc_error("Required discovery tool disabled. Review codemode and tool_search.\n");
-    }
-    return 0;
-}
-
 static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
 {
     int status = 0;
@@ -176,8 +157,11 @@ static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
     const char *theme = NULL;
     for (size_t i = 0; !status && i < catalog.count; ++i) {
         const pc_resource *item = &catalog.items[i];
-        status = check_exposure(&catalog, item);
-        if (status) break;
+        if (item->unsupported) {
+            status = fputs(item->unsupported, stderr) == EOF ? 3 :
+                pc_error(". Review the exposure, startup and discovery tools.\n");
+            break;
+        }
         if (item->ambiguous) status = pc_error("Ambiguous resource. Review pi-context list.\n");
         if (rule_kind(item->id, "tool") && !item->available && !*item->parent &&
             item->decision.state.value == PC_DISABLED) {

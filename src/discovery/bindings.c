@@ -29,7 +29,21 @@ bool pc_link_saved(pc_catalog *catalog)
     return true;
 }
 
-/* Input contains only parent IDs and measured original -> registered pairs.
+static bool measurement(yyjson_val *obj, pc_resource *item)
+{
+    if (yyjson_is_str(obj)) return true;
+    if (pc_json_object(obj, 3) != PC_VALID) return false;
+    yyjson_val *full = yyjson_obj_get(obj, "fullBytes");
+    yyjson_val *compact = yyjson_obj_get(obj, "compactBytes");
+    if (!yyjson_is_uint(full) || yyjson_get_uint(full) > PC_JSON_LIMIT ||
+        (compact && (!yyjson_is_uint(compact) || yyjson_get_uint(compact) > PC_JSON_LIMIT))) return false;
+    if (yyjson_obj_size(obj) != (compact ? 3U : 2U)) return false;
+    item->full_bytes = (size_t)yyjson_get_uint(full);
+    item->compact_bytes = (size_t)yyjson_get_uint(compact);
+    return true;
+}
+
+/* Input contains parent IDs, registered names and optional byte counts.
  * A missing parent record is not evidence of an empty tool list. */
 static bool bind_tools(pc_catalog *catalog, pc_resource *parent, yyjson_val *map)
 {
@@ -51,11 +65,12 @@ static bool bind_tools(pc_catalog *catalog, pc_resource *parent, yyjson_val *map
     yyjson_val *key = NULL;
     while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
         yyjson_val *value = yyjson_obj_iter_get_val(key);
-        const char *registered = yyjson_get_str(value);
-        if (!registered || !*registered || strlen(registered) != yyjson_get_len(value) ||
+        yyjson_val *registration = yyjson_is_obj(value) ? yyjson_obj_get(value, "registered") : value;
+        const char *registered = yyjson_get_str(registration);
+        if (!registered || !*registered || strlen(registered) != yyjson_get_len(registration) ||
             strspn(registered, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != strlen(registered)) return false;
         pc_resource *child = pc_add(scan, yyjson_get_str(key), true, NULL);
-        if (!child || !pc_concat(child->registered, sizeof(child->registered),
+        if (!child || !measurement(value, child) || !pc_concat(child->registered, sizeof(child->registered),
                                  (const char *[]){registered, NULL})) return false;
     }
     return true;

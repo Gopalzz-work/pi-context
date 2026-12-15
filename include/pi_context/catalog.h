@@ -9,7 +9,10 @@ typedef struct {
     char id[PC_ID_LIMIT + 1];
     char parent[PC_ID_LIMIT + 1];
     char registered[PC_ID_LIMIT + 1];
-    size_t tools;
+    size_t tools, full_bytes, compact_bytes;
+    pc_choice shared, personal, shared_default, personal_default;
+    const char *unsupported;
+    pc_value inherited;
     bool measured;
     char *path;
     const char *blocked_by;
@@ -33,6 +36,7 @@ bool pc_discover(pc_catalog *catalog, const pc_layers *layers, const char *bindi
 void pc_catalog_free(pc_catalog *catalog);
 const pc_resource *pc_catalog_find(const pc_catalog *catalog, const char *id);
 const char *pc_effective(const pc_resource *item);
+const char *pc_limitation(const pc_resource *item);
 bool pc_plan(const pc_catalog *catalog, const pc_layers *layers);
 bool pc_report(const pc_catalog *catalog, bool json);
 #endif

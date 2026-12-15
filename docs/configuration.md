@@ -66,6 +66,17 @@ The bridge can pipe a JSON map to `list --bindings`. Keys are parent IDs and val
 from original names to measured registration names. An empty map means a measured empty list.
 The command does not cache this input, interpret it as authority to launch, or accept tool arguments.
 
+### Estimated declaration size
+
+The report compares the selected and Full sizes for the same known tools.
+A binding may provide `registered`, `fullBytes` and `compactBytes` instead of the registered name alone.
+Send only UTF-8 byte counts, never descriptions, schemas, arguments or prompts. The estimator rounds each
+size up to a multiple of four bytes and counts one token per four bytes. Deferred declarations count as
+zero before activation. This estimate excludes shared namespace overhead and later tool calls.
+
+A null estimate means the inputs do not support a comparison. An incomplete estimate covers only
+the known subset. Unsupported choices do not contribute savings. These are not measured cache hits.
+
 ## Resource identity
 
 Use `explain <name>` for an exact short name or a full ID. If the name is ambiguous, choose one of the listed IDs.
