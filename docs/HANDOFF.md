@@ -2,7 +2,8 @@
 
 ## Current state
 
-Issues #1–#17 are closed. The work is local. No PR, publication or release exists.
+Issues #1–#17 are closed. [Draft PR #19](https://github.com/Gopalzz-work/pi-context/pull/19)
+includes the [CI workflow](verification.md#continuous-integration). Linux Pi testing is deferred.
 [Issue #18](https://github.com/Gopalzz-work/pi-context/issues/18) is **not ready**.
 Read the issue and its comments before continuing. See the [build instructions](../README.md),
 [configuration](configuration.md), [compatibility](compatibility.md) and [release checklist](verification.md).

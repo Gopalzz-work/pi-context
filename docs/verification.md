@@ -4,6 +4,15 @@ Record the OS, compiler and runtime versions, Git commit, commands and results o
 Use a trusted local checkout and disposable settings. Never submit request bodies, credentials or histories.
 The suite uses synthetic responses and loopback MCP servers. No live account or API key is needed.
 
+## Continuous integration
+
+[GitHub Actions](../.github/workflows/ci.yml) runs the dev preset on pull requests to `main` and pushes to `main`.
+All four jobs run CTest. Linux uses GCC and Clang. The Clang job also runs ASan, UBSan,
+clang-tidy and Cppcheck. Windows uses MSVC and MinGW. The MinGW job sets up Pi 1.10.0
+in a temporary directory, checks the bridge types and menu fixture, and runs the offline integration suite.
+
+CI does not run Linux Pi or the manual menu checks. A passing workflow is not release approval.
+
 ## Windows and Linux
 
 1. Follow [Build](../README.md#build) separately on each OS. Confirm that `node --version`,
