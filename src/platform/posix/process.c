@@ -15,9 +15,9 @@ static int pc_launch(int argc, char **argv, bool managed)
         return 2;
     }
     args[0] = PC_NODE;
-    args[1] = managed ? PC_BOOT : PC_CLI;
-    args[2] = managed ? PC_SDK : "--extension";
-    args[3] = managed ? PC_SELF : PC_BRIDGE;
+    args[1] = managed ? PC_BOOT : PC_NATIVE_BOOT;
+    args[2] = managed ? PC_SDK : PC_CLI;
+    args[3] = PC_SELF;
     for (int i = 1; i < argc; ++i) {
         args[(size_t)i + 3] = argv[i];
     }

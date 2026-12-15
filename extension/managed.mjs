@@ -1,4 +1,5 @@
 // One Node process per managed launch. These hooks affect this SDK instance only.
+import { exposeSession, sessionGuard } from './session.mjs';
 import { selectedTools } from './tools.mjs';
 import { managedMcp } from './mcp.mjs';
 import { spawnSync } from 'node:child_process';
@@ -130,4 +131,6 @@ enforceFiles(sdk, plan, tools);
 const configureMcp = tools.owners.size > 0 || plan.defaults.tool !== 'inherit' || plan.defaults.server !== 'inherit' ||
   servers.some(item => item.layer !== 'Pi default' || item.startup !== 'inherit' || item.exposure !== 'inherit');
 const extensionFactories = configureMcp ? [managedMcp(sdk, plan, bindings, tools, stop)] : [];
+exposeSession(launcher, plan, bindings);
+extensionFactories.push(sessionGuard(stop));
 await sdk.main(['--extension', bridge, ...tools.args, ...args], { extensionFactories });
