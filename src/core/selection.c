@@ -24,6 +24,10 @@ bool pc_select(pc_catalog *catalog)
             if (depth >= 2) return false;
             node = pc_catalog_find(catalog, node->parent);
             if (!node) return false;
+            if (depth == 0 && strncmp(node->id, "server:", 7) == 0 &&
+                item->decision.exposure.value == PC_INHERIT) {
+                item->decision.exposure = node->decision.exposure;
+            }
             if (!node->available || node->ambiguous || node->decision.state.value == PC_DISABLED) {
                 item->blocked_by = node->id;
                 break;

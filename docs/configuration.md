@@ -39,6 +39,18 @@ Do not pass resource overrides, package commands or a different agent directory 
 Set the native agent directory before starting the launcher. The internal plan carries local paths;
 do not publish it. See [compatibility](compatibility.md) for limits.
 
+## MCP exposure
+
+Choose `full` to declare the schema immediately, `deferred` to discover it through tool search,
+or `compact` to publish a short description and an on-demand codemode lookup.
+An individual MCP tool can override its server. `inherit` leaves a lower-layer choice intact.
+A disabled parent still blocks its tools. Exposure does not change when a server connects.
+
+This adapter verifies explicit exposure for MCP servers and their tools only.
+Keep codemode in normal mode with a zero inline budget. Do not disable the discovery route.
+The launcher refuses an incompatible mode or registration instead of publishing a different declaration.
+If a server does not become ready, check its native configuration, then start a fresh session.
+
 ## Offline inventory
 
 Use `pi-context list` or `pi-context list --json` to refresh. Discovery reads local metadata only.

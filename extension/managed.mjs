@@ -129,5 +129,5 @@ const tools = selectedTools(sdk, plan, bindings, stop);
 enforceFiles(sdk, plan, tools);
 const configureMcp = tools.owners.size > 0 || plan.defaults.tool !== 'inherit' || plan.defaults.server !== 'inherit' ||
   servers.some(item => item.layer !== 'Pi default' || item.startup !== 'inherit' || item.exposure !== 'inherit');
-const extensionFactories = configureMcp ? [managedMcp(sdk, plan, bindings, tools)] : [];
+const extensionFactories = configureMcp ? [managedMcp(sdk, plan, bindings, tools, stop)] : [];
 await sdk.main(['--extension', bridge, ...tools.args, ...args], { extensionFactories });

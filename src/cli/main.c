@@ -114,12 +114,13 @@ static int check_rules(const pc_config *config, const char *name, bool *managed)
         const pc_location item = {category, category ? ++defaults : ++resources};
         const pc_choice c = rule->choice;
         if (c.state == PC_INHERIT && c.exposure == PC_INHERIT && c.startup == PC_INHERIT) continue;
-        if (rule_kind(rule->key, "tool") && c.exposure == PC_INHERIT &&
+        if (rule_kind(rule->key, "tool") &&
+            (c.exposure == PC_INHERIT || (!category && strstr(rule->key, "/server/"))) &&
             !(c.state == PC_ENABLED && pc_missing_builtin(rule->key))) {
             *managed = true;
             continue;
         }
-        if ((rule_kind(rule->key, "server") && c.startup != PC_LAZY && c.exposure == PC_INHERIT) ||
+        if ((rule_kind(rule->key, "server") && c.startup != PC_LAZY) ||
             rule_kind(rule->key, "extension") || rule_kind(rule->key, "package") ||
             rule_kind(rule->key, "skill") || rule_kind(rule->key, "prompt") || rule_kind(rule->key, "theme")) {
             *managed = true;
@@ -138,6 +139,30 @@ static int check_rules(const pc_config *config, const char *name, bool *managed)
     }
 }
 
+static int check_exposure(const pc_catalog *catalog, const pc_resource *item)
+{
+    const pc_value mode = item->decision.exposure.value;
+    if (mode == PC_INHERIT || item->blocked_by || item->decision.state.value == PC_DISABLED) return 0;
+    if (!rule_kind(item->id, "server") && !rule_kind(item->parent, "server")) {
+        return pc_error("Exposure requires a known MCP server. Use inherit for other tools.\n");
+    }
+    const pc_resource *mcp = pc_catalog_find(catalog, "extension:builtin:mcp");
+    if (!mcp || mcp->decision.state.value == PC_DISABLED) {
+        return pc_error("MCP is disabled. Remove the exposure choice or enable MCP.\n");
+    }
+    if (mode == PC_FULL) return 0;
+    const char *provider = mode == PC_COMPACT ? "extension:builtin:codemode" : "extension:builtin:tool-search";
+    const char *tool = mode == PC_COMPACT ? "tool:builtin/extension/codemode:codemode" :
+                                         "tool:builtin/extension/tool-search:tool_search";
+    const pc_resource *extension = pc_catalog_find(catalog, provider);
+    const pc_resource *discovery = pc_catalog_find(catalog, tool);
+    if (!extension || extension->decision.state.value == PC_DISABLED ||
+        (discovery && discovery->decision.state.value == PC_DISABLED)) {
+        return pc_error("Required discovery tool disabled. Review codemode and tool_search.\n");
+    }
+    return 0;
+}
+
 static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
 {
     int status = 0;
@@ -151,6 +176,8 @@ static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
     const char *theme = NULL;
     for (size_t i = 0; !status && i < catalog.count; ++i) {
         const pc_resource *item = &catalog.items[i];
+        status = check_exposure(&catalog, item);
+        if (status) break;
         if (item->ambiguous) status = pc_error("Ambiguous resource. Review pi-context list.\n");
         if (rule_kind(item->id, "tool") && !item->available && !*item->parent &&
             item->decision.state.value == PC_DISABLED) {
