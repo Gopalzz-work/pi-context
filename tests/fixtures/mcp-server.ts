@@ -1,6 +1,6 @@
 import { serve } from 'bun';
 
-export function mcpServer(names = ['pulse']) {
+export function mcpServer(names = ['pulse'], resources = false) {
   const calls: string[] = [];
   const counts = { requests: 0, connect: 0, list: 0, call: 0 };
   const server = serve({
@@ -15,9 +15,15 @@ export function mcpServer(names = ['pulse']) {
         case 'initialize':
           counts.connect++;
           return reply({
-            protocolVersion: params.protocolVersion, capabilities: { tools: {} },
+            protocolVersion: params.protocolVersion, capabilities: { tools: {}, ...(resources ? { resources: {} } : {}) },
             serverInfo: { name: 'fixture', version: '1' },
           });
+        case 'resources/list':
+          calls.push('list_mcp_resources');
+          return reply({ resources: [{ name: 'test', uri: 'demo://test' }] });
+        case 'resources/read':
+          calls.push('read_mcp_resource');
+          return reply({ contents: [{ uri: 'demo://test', text: 'sample' }] });
         case 'tools/list':
           counts.list++;
           return reply({ tools: names.map(name => ({

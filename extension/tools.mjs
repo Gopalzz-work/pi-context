@@ -8,7 +8,7 @@ export function selectedTools(sdk, plan, bindings, stop) {
     owners.clear();
     for (const item of plan.resources) {
       if (item.kind === 'extension' && item.path) files.set(resolve(item.path), item);
-      if (item.kind === 'extension' && item.source === 'builtin' && item.name !== 'mcp') {
+      if (item.kind === 'extension' && item.source === 'builtin') {
         files.set(`builtin:${item.name}`, item);
       }
       if (item.kind !== 'tool' || !item.parent) continue;
@@ -56,11 +56,17 @@ export function selectedTools(sdk, plan, bindings, stop) {
   proto.getAllRegisteredTools = function () {
     return native.call(this).filter(({ definition, sourceInfo }) => {
       const owner = files.get(sourceInfo.path) ?? files.get(resolve(sourceInfo.path));
-      if (!owner) {
-        if (plan.defaults.tool !== 'disabled') return true;
-        return sourceInfo.path === 'builtin:mcp' && Object.entries(bindings).some(([parent, tools]) =>
-          parent.startsWith('server:') && Object.entries(tools).some(([name, registered]) =>
-            registered === definition.name && owners.get(parent)?.get(name)?.state === 'enabled'));
+      if (!owner) return plan.defaults.tool !== 'disabled';
+      if (owner.id === 'extension:builtin:mcp') {
+        for (const [parent, registrations] of Object.entries(bindings)) {
+          if (!parent.startsWith('server:')) continue;
+          for (const [name, registered] of Object.entries(registrations)) {
+            if (registered === definition.name) {
+              const state = owners.get(parent)?.get(name)?.state ?? plan.defaults.tool;
+              return state !== 'disabled';
+            }
+          }
+        }
       }
       bindings[owner.id] ??= Object.create(null);
       bindings[owner.id][definition.name] = definition.name;
