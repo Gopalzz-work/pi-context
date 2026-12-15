@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "defaults": {
+    "tool": { "state": "disabled" }
+  },
+  "resources": {
+    "tool:builtin:read": { "state": "enabled" },
+    "server:global:sample": { "exposure": "deferred", "startup": "eager" }
+  }
+}

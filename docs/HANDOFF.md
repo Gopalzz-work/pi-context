@@ -1,34 +1,40 @@
-# 2026-12-14 — main
+# pi-context — integration/pi-context
 
-## Done
+## Current state
 
-- Set up private [Gopalzz-work/pi-context](https://github.com/Gopalzz-work/pi-context) and the local Git remote.
-- Recorded the agent workflow in `CLAUDE.md` and `docs/agents/`, and project terms in `GLOSSARY.md`.
-- Wrote `docs/specs/2026-12-14-pi-context.md` and `docs/plans/2026-12-14-pi-context.md`.
-- Recorded six proposed decisions in `docs/adr/` and summarized the session in `CHANGELOG.md`.
-- Published 18 GitHub issues across seven milestones. Verified 24 native blocking relationships.
+Issues #1–#17 are closed. [Draft PR #19](https://github.com/Gopalzz-work/pi-context/pull/19)
+includes the [CI workflow](verification.md#continuous-integration). Linux Pi testing is deferred.
+[Issue #18](https://github.com/Gopalzz-work/pi-context/issues/18) is **not ready**.
+Read the issue and its comments before continuing. See the [build instructions](../README.md),
+[configuration](configuration.md), [compatibility](compatibility.md) and [release checklist](verification.md).
 
-## In progress
+## Resume #18
 
-- Documentation only. No source code, build targets or tests exist. All 18 issues remain open.
-- No commits yet. All documents are local and untracked. GitHub has the tickets but not these files.
+1. Use separate build directories and checkouts for Windows and Linux.
+   On Ubuntu 26.04, Bun 1.4.4 is at `~/.bun/bin/bun`. No native Linux Node or Pi 1.10.0 installation
+   was found. The inherited Windows `pi` and `npm` paths are not Linux runtimes.
+   The developer must provide the runtimes. Do not install them without approval.
+2. In a Linux checkout with Linux Node and Pi, set `PI_TEST_PACKAGE` to the absolute Pi package directory.
+   Configure the dev preset with the same `PI_PACKAGE`. Run the complete offline suite.
+3. Run `bun tests/manual-menu.ts` in an interactive terminal on each system.
+   Record the human observations in #18. The loopback precheck, RPC tests and synthetic terminal
+   startup check do not count as a manual test.
+4. Recheck the release checklist on the final commit. Keep #18 open until all required checks pass.
+   Do not use live providers, publish or push without separate approval.
 
-## Next
+## Verification
 
-These three independent issues are unblocked. Use disposable projects and synthetic data.
+- Windows: MinGW and MSVC CTest each passed 4/4. The final Windows integration run passed
+  67 tests across 13 files with 853 assertions. The strict bridge check and loopback precheck passed.
+- WSL Ubuntu 26.04: GCC and Clang ASan/UBSan CTest each passed 5/5.
+  The local C checker passed on both systems. Its Linux build is in `.git/checker-linux`.
+  Windows editor diagnostics for POSIX files use the wrong headers. Verify those files in WSL.
+- Reconfigure after a checkout move. Absolute SDK, bridge, Git, launcher and Node paths are build inputs.
+  Build vendored yyjson separately and check only project code and tests.
 
-1. [#1](https://github.com/Gopalzz-work/pi-context/issues/1): Compare native and managed replay. Include a deliberate prefix mismatch.
-2. [#2](https://github.com/Gopalzz-work/pi-context/issues/2): Count forbidden starts, connections and calls, including codemode.
-3. [#3](https://github.com/Gopalzz-work/pi-context/issues/3): Test exposure modes separately from lazy MCP connections.
+## Boundaries to retain
 
-## Gotchas
-
-- Pi loads extensions before an ordinary menu can disable them. Preserve project trust during launch.
-- Deferred does not mean disconnected. Compact needs a verified summary mechanism.
-- A cache miss and a replay mismatch are different. Never clear caches or rewrite history to mask either.
-- Create a branch before the first commit. The plan lists future commands, not available build targets.
-
-## Unverified
-
-- No Pi runtime probes, prefix comparisons, C11 builds or Windows and Linux integration tests ran.
-- Provider cache reuse and lazy startup remain unproven. No live-provider tests were authorized.
+Use the Pi 1.10.0 SDK startup path in a separate process. See [ADR 0007](adr/0007-managed-sdk-process.md).
+Never convert project code to a trusted explicit CLI extension. Reject conflicting directory, trust,
+identity and replay choices. Do not modify native settings or rewrite history to implement a restriction.
+Lazy MCP startup is not supported. Deferred exposure does not delay connection.
