@@ -37,6 +37,8 @@ foreach(path PI_NODE PI_CLI PI_BRIDGE PI_BOOT PI_SDK GIT_EXECUTABLE)
   endif()
 endforeach()
 configure_file(src/platform/paths.h.in paths.h @ONLY)
+get_filename_component(PI_MODULES "${PI_PACKAGE}/../.." ABSOLUTE)
+configure_file(extension/tsconfig.json.in bridge.json @ONLY)
 
 add_library(pi_context_core src/core/root.c src/platform/${platform}/files.c
   src/config/config.c src/config/native.c src/core/resolve.c src/core/selection.c

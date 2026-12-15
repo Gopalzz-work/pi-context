@@ -206,7 +206,7 @@ static int decide(const pc_layers *layers, const char *command, int argc, const 
         const size_t size = measured ? fread(bytes, 1, PC_JSON_LIMIT + 1, stdin) : 0;
         const int code = (measured && ferror(stdin)) || !pc_discover(&catalog, layers, bytes, size) ?
             pc_error("Cannot read inventory. Check native metadata and paths.\n") :
-            pc_report(&catalog, json) ? 0 : 3;
+            pc_report(&catalog, layers, json) ? 0 : 3;
         free(bytes);
         pc_catalog_free(&catalog);
         return code;
@@ -242,9 +242,11 @@ int pc_dispatch(int argc, const char *command, const char *target)
     if (pc_cwd(cwd) != PC_OK || pc_find_root(cwd, &project) != PC_OK) {
         return pc_error("Cannot inspect this project. Check paths, links and permissions.\n");
     }
-    if (strcmp(command, "save") == 0) {
-        if (argc == 2) return pc_save(&project, false);
-        if (argc == 3 && strcmp(target, "--shared") == 0) return pc_save(&project, true);
+    const bool editing = strcmp(command, "internal-edit") == 0;
+    if (editing || strcmp(command, "save") == 0) {
+        const pc_input input = editing ? PC_MENU : PC_DOCUMENT;
+        if (argc == 2) return pc_save(&project, input, false);
+        if (argc == 3 && strcmp(target, "--shared") == 0) return pc_save(&project, input, true);
         return pc_error("Use pi-context save [--shared].\n");
     }
     pc_config *personal = NULL;

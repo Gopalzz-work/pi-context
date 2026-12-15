@@ -107,17 +107,21 @@ static bool categories(yyjson_mut_doc *doc, yyjson_mut_val *root, const pc_layer
 {
     const char *kinds[] = {"package", "extension", "skill", "prompt", "theme", "server", "tool"};
     yyjson_mut_val *selected = yyjson_mut_obj_add_obj(doc, root, "defaults");
-    if (!selected) return false;
+    yyjson_mut_val *user = yyjson_mut_obj_add_obj(doc, root, "personalDefaults");
+    yyjson_mut_val *team = yyjson_mut_obj_add_obj(doc, root, "sharedDefaults");
+    if (!selected || !user || !team) return false;
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i) {
         const pc_choice personal = pc_lookup(layers->personal, kinds[i], true);
         const pc_choice shared = pc_lookup(layers->shared, kinds[i], true);
         const pc_value state = personal.state == PC_INHERIT ? shared.state : personal.state;
-        if (!yyjson_mut_obj_add_str(doc, selected, kinds[i], pc_value_name(state))) return false;
+        if (!yyjson_mut_obj_add_str(doc, selected, kinds[i], pc_value_name(state)) ||
+            !choice(doc, yyjson_mut_obj_add_obj(doc, user, kinds[i]), personal) ||
+            !choice(doc, yyjson_mut_obj_add_obj(doc, team, kinds[i]), shared)) return false;
     }
     return true;
 }
 
-static bool report_json(const pc_catalog *catalog, const pc_layers *layers)
+static bool report_json(const pc_catalog *catalog, const pc_layers *layers, bool plan)
 {
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     if (!doc) return false;
@@ -127,8 +131,8 @@ static bool report_json(const pc_catalog *catalog, const pc_layers *layers)
     bool ok = rows && yyjson_mut_obj_add_bool(doc, root, "incomplete", catalog->incomplete) &&
               yyjson_mut_obj_add_bool(doc, root, "trusted", catalog->trusted);
     if (ok) ok = estimate_json(doc, root, measure(catalog));
-    if (ok && layers) ok = categories(doc, root, layers);
-    for (size_t i = 0; ok && i < catalog->count; ++i) ok = row(doc, rows, &catalog->items[i], layers != NULL);
+    if (ok) ok = categories(doc, root, layers);
+    for (size_t i = 0; ok && i < catalog->count; ++i) ok = row(doc, rows, &catalog->items[i], plan);
     char *out = ok ? yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, NULL) : NULL;
     ok = out && puts(out) >= 0;
     free(out);
@@ -138,12 +142,12 @@ static bool report_json(const pc_catalog *catalog, const pc_layers *layers)
 
 bool pc_plan(const pc_catalog *catalog, const pc_layers *layers)
 {
-    return report_json(catalog, layers);
+    return report_json(catalog, layers, true);
 }
 
-bool pc_report(const pc_catalog *catalog, bool json)
+bool pc_report(const pc_catalog *catalog, const pc_layers *layers, bool json)
 {
-    if (json) return report_json(catalog, NULL);
+    if (json) return report_json(catalog, layers, false);
     for (size_t i = 0; i < catalog->count; ++i) {
         const pc_resource *item = &catalog->items[i];
         const pc_winner state = item->decision.state;

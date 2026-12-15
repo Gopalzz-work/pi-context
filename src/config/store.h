@@ -19,6 +19,7 @@ static inline const char *pc_filename(pc_destination destination)
     return destination == PC_LOCAL ? "context.local.json" : "context.json";
 }
 
-int pc_save(const pc_project *project, bool shared);
+typedef enum { PC_DOCUMENT, PC_MENU } pc_input;
+int pc_save(const pc_project *project, pc_input input, bool shared);
 
 #endif

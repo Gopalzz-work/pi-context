@@ -1,4 +1,5 @@
 #include "../config/store.h"
+#include "../config/internal.h"
 #include "pi_context/config.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +10,7 @@ typedef struct {
     pc_destination target;
     pc_visibility visibility;
     pc_bytes expected;
-    bool confirm;
+    bool confirm, editing;
 } preview;
 
 /* A null data pointer denotes an absent file, not an empty file. */
@@ -86,12 +87,12 @@ static int commit(const pc_project *project, const preview *plan, pc_bytes input
     return result;
 }
 
-static bool read_line(char line[32])
+static bool read_line(char *line, size_t capacity)
 {
     size_t n = 0;
     int ch = 0;
     while ((ch = fgetc(stdin)) != '\n') {
-        if (ch <= 0 || n >= 31) return false;
+        if (ch <= 0 || n + 1 >= capacity) return false;
         line[n++] = (char)ch;
     }
     if (n && line[n - 1] == '\r') --n;
@@ -104,7 +105,7 @@ static bool read_line(char line[32])
 static bool matches_base(pc_bytes expected, char *scratch)
 {
     char line[32];
-    if (!read_line(line)) return false;
+    if (!read_line(line, sizeof(line))) return false;
     if (!expected.data) return strcmp(line, "new") == 0;
     const char prefix[] = "existing ";
     const size_t start = sizeof(prefix) - 1;
@@ -122,16 +123,46 @@ static bool matches_base(pc_bytes expected, char *scratch)
            memcmp(expected.data, scratch, expected.size) == 0;
 }
 
+static int edit(const pc_project *project, const preview *plan, bool ignore, char *scratch)
+{
+    pc_change change = {0};
+    if (!read_line(change.id, sizeof(change.id)) || !read_line(change.action, sizeof(change.action)) ||
+        fgetc(stdin) != EOF || ferror(stdin)) return pc_error("Invalid edit request. Reload the selection.\n");
+    const pc_bytes empty = {"{\"version\":1}", 13};
+    const pc_bytes base = plan->expected.data ? plan->expected : empty;
+    pc_config *config = NULL;
+    if (pc_parse(base.data, base.size, &config) != PC_VALID) return pc_error("Check the original configuration.\n");
+    size_t size = 0;
+    char *json = pc_changed(config, &change, &size);
+    pc_config *validated = NULL;
+    int result = 0;
+    if (!json || pc_parse(json, size, &validated) != PC_VALID) {
+        result = pc_error("Invalid edit. Enable the resource before changing its modes.\n");
+    } else {
+        const bool category = strchr(change.id, ':') == NULL;
+        const pc_choice old = pc_lookup(config, change.id, category);
+        const pc_choice next = pc_lookup(validated, change.id, category);
+        const bool unchanged = old.state == next.state && old.exposure == next.exposure && old.startup == next.startup;
+        const pc_bytes updated = unchanged ? plan->expected : (pc_bytes){json, size};
+        result = commit(project, plan, updated, ignore, scratch);
+    }
+    pc_config_free(validated);
+    free(json);
+    pc_config_free(config);
+    return result;
+}
+
 static int request(const pc_project *project, const preview *plan, char *document, char *scratch)
 {
     if (!display(plan)) return 3;
     char action[32];
-    if (!read_line(action)) return pc_error("Incomplete save action. Retry or cancel.\n");
+    if (!read_line(action, sizeof(action))) return pc_error("Incomplete save action. Retry or cancel.\n");
     if (strcmp(action, "cancel") == 0) return 0;
     const bool ignore = plan->visibility == PC_VISIBLE && strcmp(action, "save-ignore") == 0;
     if (!ignore && strcmp(action, plan->confirm ? "confirm-root" : "save") != 0) {
         return pc_error("Save not confirmed. Review the destination and try again.\n");
     }
+    if (plan->editing) return edit(project, plan, ignore, scratch);
     if (!matches_base(plan->expected, scratch)) return conflict();
     const size_t count = fread(document, 1, PC_JSON_LIMIT + 1, stdin);
     pc_config *validated = NULL;
@@ -142,9 +173,10 @@ static int request(const pc_project *project, const preview *plan, char *documen
     return commit(project, plan, (pc_bytes){document, count}, ignore, scratch);
 }
 
-int pc_save(const pc_project *project, bool shared)
+int pc_save(const pc_project *project, pc_input input, bool shared)
 {
     preview plan = {
+        .editing = input == PC_MENU,
         .target = shared ? PC_SHARED_FILE : PC_LOCAL,
         .visibility = PC_UNKNOWN,
         .confirm = !project->git && !project->shared && !project->personal

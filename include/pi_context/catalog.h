@@ -38,5 +38,5 @@ const pc_resource *pc_catalog_find(const pc_catalog *catalog, const char *id);
 const char *pc_effective(const pc_resource *item);
 const char *pc_limitation(const pc_resource *item);
 bool pc_plan(const pc_catalog *catalog, const pc_layers *layers);
-bool pc_report(const pc_catalog *catalog, bool json);
+bool pc_report(const pc_catalog *catalog, const pc_layers *layers, bool json);
 #endif

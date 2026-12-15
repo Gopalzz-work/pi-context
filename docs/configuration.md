@@ -39,6 +39,22 @@ Do not pass resource overrides, package commands or a different agent directory 
 Set the native agent directory before starting the launcher. The internal plan carries local paths;
 do not publish it. See [compatibility](compatibility.md) for limits.
 
+## In-session editor
+
+Open `/context`. If another extension uses that name, Pi assigns a suffix.
+Use the command shown in the **Project choices** notification. Add `status` to inspect pending changes.
+Search by name or source, or choose a category to see its members. Refresh repeats read-only discovery.
+The menu reports only the tool registrations it can identify. Unknown tool counts do not mean zero tools.
+
+Select one resource or category default. Personal scope is the default. Select **Switch to shared**
+to edit the team file. Check the destination and the proposed edit before you confirm.
+Disabling a rule clears its local exposure and startup fields. It does not erase any child preferences.
+If a concurrent edit prevents a save, choose **Reload** and reapply your choice to the new revision.
+
+The editor does not restart Pi. A saved disable is not enforced in the current session.
+Start a new managed launch for the change to take effect. Use `--no-session` if the launcher
+refuses an incompatible history. Keep the old session file; do not clear caches.
+
 ## MCP exposure
 
 Choose `full` to declare the schema immediately, `deferred` to discover it through tool search,

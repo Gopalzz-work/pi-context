@@ -152,6 +152,52 @@ pc_problem pc_parse_detail(const char *bytes, size_t size, pc_config **out, pc_l
     return PC_VALID;
 }
 
+static yyjson_mut_val *child_object(yyjson_mut_doc *doc, yyjson_mut_val *parent, const char *key)
+{
+    yyjson_mut_val *node = yyjson_mut_obj_get(parent, key);
+    return node ? node : yyjson_mut_obj_add_obj(doc, parent, key);
+}
+
+static bool apply_change(yyjson_mut_doc *doc, const pc_change *change)
+{
+    const char *id = change->id;
+    const char *value = change->action;
+    const char *field = "state";
+    const bool server = strncmp(id, "server:", 7) == 0 || strcmp(id, "server") == 0;
+    const bool mcp = server || (strncmp(id, "tool:", 5) == 0 && strstr(id, "/server/"));
+    if (mcp && (strcmp(value, "compact") == 0 || strcmp(value, "deferred") == 0 ||
+                strcmp(value, "full") == 0 || strcmp(value, "reset-exposure") == 0)) {
+        field = "exposure";
+    } else if (server && (strcmp(value, "eager") == 0 || strcmp(value, "reset-startup") == 0)) {
+        field = "startup";
+    } else if (strcmp(value, "inherit") != 0 && strcmp(value, "enabled") != 0 && strcmp(value, "disabled") != 0) {
+        return false;
+    }
+    if (strncmp(value, "reset-", 6) == 0) value = "inherit";
+    const char *group_name = strchr(id, ':') ? "resources" : "defaults";
+    yyjson_mut_val *root = yyjson_mut_doc_get_root(doc);
+    yyjson_mut_val *group_obj = child_object(doc, root, group_name);
+    yyjson_mut_val *rule = group_obj ? child_object(doc, group_obj, id) : NULL;
+    if (!rule) return false;
+    if (strcmp(value, "disabled") == 0) {
+        (void)yyjson_mut_obj_remove_key(rule, "exposure");
+        (void)yyjson_mut_obj_remove_key(rule, "startup");
+    }
+    (void)yyjson_mut_obj_remove_key(rule, field);
+    return yyjson_mut_obj_add_str(doc, rule, field, value);
+}
+
+char *pc_changed(const pc_config *config, const pc_change *change, size_t *size)
+{
+    if (!config || !pc_valid_id(change->id) || strcmp(change->id, "extension:builtin:pi-context") == 0) return NULL;
+    yyjson_mut_doc *copy = yyjson_doc_mut_copy(config->doc, NULL);
+    if (!copy) return NULL;
+    char *out = NULL;
+    if (apply_change(copy, change)) out = yyjson_mut_write(copy, YYJSON_WRITE_PRETTY, size);
+    yyjson_mut_doc_free(copy);
+    return out;
+}
+
 const pc_rule *pc_rule_at(const pc_config *config, size_t index)
 {
     return config && index < config->count ? &config->rules[index] : NULL;

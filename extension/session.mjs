@@ -13,6 +13,12 @@ export function exposeSession(launcher, plan, bindings) {
       const current = new Map(plan.resources.map(item => [item.id, item]));
       const pending = new Map(saved.resources.map(item => [item.id, item]));
       const changes = [];
+      for (const field of ['personalDefaults', 'sharedDefaults']) {
+        for (const [kind, choice] of Object.entries(saved[field] ?? {})) {
+          const active = choices(plan[field]?.[kind]);
+          if (active !== choices(choice)) changes.push(`${field} ${kind}: active ${active}, saved ${choices(choice)}`);
+        }
+      }
       for (const id of new Set([...current.keys(), ...pending.keys()])) {
         const before = current.get(id);
         const after = pending.get(id);
@@ -31,6 +37,7 @@ export function exposeSession(launcher, plan, bindings) {
   // The manager is loaded by Pi, not imported directly by the Node bootstrap.
   // Only share the in-process read interface. Do not export it to child environments.
   Object.defineProperty(globalThis, 'piContextSession', { value: Object.freeze({ launcher, status,
+    active: id => plan.resources.find(row => row.id === id)?.effective ?? 'unknown',
     bindings: () => structuredClone(bindings) }) });
 }
 
