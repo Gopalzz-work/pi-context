@@ -55,4 +55,15 @@ jobs:
       - name: Type-check the extension against the Pi host
         run: bun tests/typecheck.ts
       - name: Run offline integration tests
-        run: bun test tests/integration
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'pi-integration.xml'
+          bun test tests/integration --reporter=junit --reporter-outfile=$file
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          # Bun includes skipped and filtered cases in the total test count.
+          $xpath = '//testcase[not(skipped or failure or error)]'
+          $passed = @(Select-Xml -LiteralPath $file -XPath $xpath).Count
+          if ($passed -lt 19) {
+            throw "Integration tests passed: $passed. Minimum: 19."
+          }

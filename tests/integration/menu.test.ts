@@ -142,10 +142,10 @@ test('ordinary Pi loads the extension without a launcher and applies multiple to
     const before = JSON.stringify(wire.requests[2].tools);
     const after = JSON.stringify(wire.requests[3].tools);
     for (const name of ['read', 'write']) {
-      expect(before).toContain(`"name":"${name}"`);
-      expect(after).not.toContain(`"name":"${name}"`);
+      expect(before.includes(`"name":"${name}"`), name).toBe(true);
+      expect(after.includes(`"name":"${name}"`), name).toBe(false);
     }
-    expect(after).toContain('"name":"bash"');
+    expect(after.includes('"name":"bash"')).toBe(true);
     expect(existsSync(join(cwd, '.pi'))).toBe(false);
   });
 }, 160_000);
@@ -261,19 +261,19 @@ test('ordinary Pi filters extension tools and nested MCP calls without changing 
       writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: {
         sample: { url: server.url, exposure: 'codemode' },
       } }));
-      const invoke = async () => {
+      const invokeAndCheckAllowed = async () => {
         wire.replies.push([{ name: 'codemode', args: { code: 'return await tools.mcp__sample__pulse({})' } }]);
         await run([cli, '--no-session', '--no-approve', '--model', 'offline/probe', '-p', 'test']);
-        return JSON.stringify(wire.requests.at(-1)?.tools);
+        return JSON.stringify(wire.requests.at(-1)?.tools)?.includes('"name":"allowed"');
       };
-      expect(await invoke()).toContain('"name":"allowed"');
+      expect(await invokeAndCheckAllowed()).toBe(true);
       expect(server.counts.call).toBe(1);
       await drive(cwd, env, ['Extensions', 'probe.ts', 'Back', 'MCP Servers', 'Disable all', 'Save for project', true], false, cli);
-      expect(await invoke()).not.toContain('"name":"allowed"');
+      expect(await invokeAndCheckAllowed()).toBe(false);
       expect(server.counts.call).toBe(1);
       expect(server.counts.connect).toBeGreaterThan(1);
       await drive(cwd, env, ['Settings', 'Reset to Pi defaults', 'Save for project', true], false, cli);
-      expect(await invoke()).toContain('"name":"allowed"');
+      expect(await invokeAndCheckAllowed()).toBe(true);
       expect(server.counts.call).toBe(2);
     });
   } finally {
@@ -294,8 +294,8 @@ test('trim drafts list exact targets and never apply invalid or cancelled propos
     const invalid = await drive(cwd, env, [], false, cli, `${input} tool:missing`);
     expect(invalid.text).toContain('Nothing changed');
     await drive(cwd, env, ['Continue', 'Apply (2)'], true, cli, input);
-    expect(JSON.stringify(wire.requests[3])).not.toContain('inspect sample data');
-    expect(JSON.stringify(wire.requests[3].tools)).not.toContain('"name":"write"');
+    expect(JSON.stringify(wire.requests[3]).includes('inspect sample data')).toBe(false);
+    expect(JSON.stringify(wire.requests[3].tools).includes('"name":"write"')).toBe(false);
     expect(preferences(agent, cwd).saved.size).toBe(0);
   });
 }, 90_000);
@@ -311,7 +311,7 @@ test('compaction model is independent of chat and respects cancel, apply, save a
       expect(result.text).toContain('Compacted');
       expect(result.text).toContain('Kept boundary');
       expect(wire.requests.map(r => r.model)).toEqual(['probe', model, 'probe']);
-      expect(JSON.stringify(wire.requests[1].input)).toContain('Preserve the checklist');
+      expect(JSON.stringify(wire.requests[1].input).includes('Preserve the checklist')).toBe(true);
     };
     await check([...picker, 'Cancel'], 'probe');
     await check([...picker, 'Apply (1)'], 'summary');
