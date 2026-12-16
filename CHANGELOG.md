@@ -14,6 +14,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 ### Fixed
 
 - Keep the selected resource highlighted when a toggle adds or removes Apply and Save.
+- Keep request data out of menu assertion failures and fail CI if fewer than 19 integration tests pass.
 
 ### Removed
 
