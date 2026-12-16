@@ -23,7 +23,7 @@ await withHost(async ({ cwd, agent, env, wire }) => {
     "import { writeFileSync } from 'node:fs'; writeFileSync('started', '1'); export default function() {}");
   const args = [exe, '--no-approve', '--no-session', '--model', 'offline/probe'];
   if (checkOnly) args.push('-p', 'offline');
-  else process.stdout.write('Use /context to disable read in personal scope. Check /context status. Then exit Pi.\n');
+  else process.stdout.write('Use /context to disable read and the skill default in personal scope. Check /context status. Then exit Pi.\n');
   const child = spawn(args, { cwd: sub, env: { ...env, TERM: process.env.TERM }, stdin: checkOnly ? 'ignore' : 'inherit',
     stdout: 'inherit', stderr: 'inherit' });
   if (await child.exited !== 0) throw new Error('Pi did not exit normally.');
@@ -37,8 +37,9 @@ await withHost(async ({ cwd, agent, env, wire }) => {
     process.stdout.write('PASS: loopback check only, not a manual menu test.\n');
     return;
   }
-  if (!existsSync(file) || JSON.parse(readFileSync(file, 'utf8')).resources?.['tool:builtin:read']?.state !== 'disabled') {
-    throw new Error('The expected personal disable was not saved.');
+  const saved = existsSync(file) && JSON.parse(readFileSync(file, 'utf8'));
+  if (saved?.resources?.['tool:builtin:read']?.state !== 'disabled' || saved?.defaults?.skill?.state !== 'disabled') {
+    throw new Error('The personal batch must disable read and the skill default.');
   }
   if (wire.requests.length) throw new Error('Menu interaction sent model requests.');
   process.stdout.write('PASS: personal save, unchanged native and shared settings, no model requests.\n');

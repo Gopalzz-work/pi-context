@@ -44,7 +44,7 @@ function describe(choice: Choice) {
 function isRow(value: unknown): value is Row {
   if (!record(value) || !isChoice(value.personal) || !isChoice(value.shared) ||
       !isChoice(value.personalDefault) || !isChoice(value.sharedDefault)) return false;
-  if (!record(value) || typeof value.protected !== 'boolean') return false;
+  if (typeof value.protected !== 'boolean') return false;
   return ['id', 'kind', 'parent', 'effective', 'blockedBy', 'layer', 'exposure', 'startup', 'limitation', 'tools']
     .every(field => typeof value[field] === 'string');
 }
@@ -89,21 +89,29 @@ function inventory(pi: ExtensionAPI, runtime: Runtime, shared: boolean) {
 // holds no file lock while the user is reading the menu.
 async function preview(launcher: string, shared: boolean) {
   const child = spawn(launcher, ['internal-edit', ...(shared ? ['--shared'] : [])], {
-    stdio: 'pipe', windowsHide: true, timeout: 600000,
+    stdio: 'pipe', windowsHide: true,
   });
+  // Bound startup, not the time the user spends editing. EOF cancels an abandoned preview.
+  const startup = setTimeout(() => child.kill(), 30000);
+  child.once('close', () => clearTimeout(startup));
   const closed = new Promise<number>(resolve => {
     child.on('error', () => resolve(2));
     child.on('close', code => resolve(code ?? 2));
   });
   child.stdin.on('error', () => child.kill());
-  child.stderr.resume();
+  let themeError = '';
+  createInterface({ input: child.stderr, crlfDelay: Infinity }).on('line', line => {
+    if (/^(Multiple initial themes|Ambiguous theme name|Cannot verify themes)\. [A-Za-z ]+\.$/.test(line)) themeError = line;
+  });
   const notes: string[] = [];
   for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
     if (!line.startsWith('READY:')) {
       notes.push(line);
       continue;
     }
+    clearTimeout(startup);
     return {
+      get themeError() { return themeError; },
       notes: notes.join('\n'), confirmRoot: line.includes('confirm-root'),
       ignore: notes.some(note => note.startsWith('Warning:') && note.includes('save-ignore')),
       finish(input = 'cancel\n') {
@@ -119,43 +127,38 @@ async function preview(launcher: string, shared: boolean) {
 const sections = new Map([['tool', 'Tools'], ['server', 'MCP servers'], ['extension', 'Extensions'],
   ['package', 'Packages'], ['skill', 'Skills'], ['prompt', 'Prompt templates'], ['theme', 'Themes']]);
 
-async function selectItem(ui: UI, report: ReturnType<typeof inventory>, group: string, runtime: Runtime, shared: boolean) {
-  const { rows, defaults } = report;
-  if (group === 'Category defaults') {
-    const kind = await ui.select('Set a category default', [...sections.keys()]);
-    if (!kind || !sections.has(kind)) return;
-    const choice = defaults[kind];
-    const label = `Default for ${kind} · ${shared ? 'shared' : 'personal'}: ${isChoice(choice) ? describe(choice) : 'unknown'}`;
-    return { id: kind, kind, parent: '', label };
-  }
-  let matching: Row[];
-  if (group === 'Search') {
-    const term = await ui.input('Search by qualified ID');
-    if (term === undefined) return;
-    matching = rows.filter(row => row.id.toLowerCase().includes(term.toLowerCase()));
-  } else {
-    matching = rows.filter(row => group.startsWith(`${sections.get(row.kind)} (`));
-  }
-  if (!matching.length) {
-    ui.notify('No matching resources. Refresh after installation.', 'info');
-    return;
-  }
-  const labels = matching.map(row => `${row.id} · ${row.protected ? 'protected' : row.effective}`);
-  const selected = await ui.select('Select a resource', labels);
-  const item = selected && matching[labels.indexOf(selected)];
-  if (!item) return;
-  const label = [item.id, `Editing ${shared ? 'shared' : 'personal'} · state/exposure/startup`,
+interface Edit { id: string; action: string }
+interface Item { id: string; kind: string; parent: string; label: string; summary: string; readonly: boolean }
+type Report = ReturnType<typeof inventory>;
+type Transaction = Awaited<ReturnType<typeof preview>>;
+
+function resource(item: Row, runtime: Runtime, scope: string): Item {
+  const label = [item.id, `Editing ${scope} · state/exposure/startup`,
     `personal: ${describe(item.personal)} · personal default: ${describe(item.personalDefault)}`,
     `shared: ${describe(item.shared)} · shared default: ${describe(item.sharedDefault)}`,
-    `Active: ${runtime.active(item.id)} · Effective on restart: ${item.effective} (${item.layer})`,
+    `Active: ${runtime.active(item.id)} · Saved: ${item.effective} (${item.layer})`,
     item.blockedBy && `Blocked by ${item.blockedBy}`,
     `Exposure: ${item.exposure} · Startup: ${item.startup}`, item.tools === 'unknown' && 'Tool inventory unknown',
     item.limitation !== 'none' && item.limitation].filter(Boolean).join('\n');
-  if (item.protected || item.effective === 'ambiguous') {
-    ui.notify(label, 'info');
-    return;
+  return { id: item.id, kind: item.kind, parent: item.parent, label,
+    summary: item.protected ? 'protected' : item.effective, readonly: item.protected || item.effective === 'ambiguous' };
+}
+
+async function itemsFor(ui: UI, group: string, report: Report, runtime: Runtime, scope: string): Promise<Item[]> {
+  if (group === 'Category defaults') {
+    return [...sections.keys()].map(kind => {
+      const choice = report.defaults[kind];
+      const summary = isChoice(choice) ? describe(choice) : 'unknown';
+      return { id: kind, kind, parent: '', summary, readonly: false,
+        label: `Default for ${kind} · ${scope}: ${summary}` };
+    });
   }
-  return { ...item, label };
+  const term = group === 'Search' ? await ui.input('Search by qualified ID') : '';
+  if (term === undefined) return [];
+  const rows = report.rows.filter(row => group === 'Search'
+    ? row.id.toLowerCase().includes(term.toLowerCase()) : group.startsWith(`${sections.get(row.kind)} (`));
+  if (!rows.length) ui.notify('No matching resources. Refresh after installation.', 'info');
+  return rows.map(row => resource(row, runtime, scope));
 }
 
 async function choose(ui: UI, item: { kind: string; parent: string; label: string }) {
@@ -168,46 +171,93 @@ async function choose(ui: UI, item: { kind: string; parent: string; label: strin
   return result && actions.get(result);
 }
 
+function review(edits: Edit[]) {
+  return edits.map(({ id, action }) => `${id}: ${action}${action === 'disabled' ? ' (clears this rule’s modes)' : ''}`).join('\n');
+}
+
+async function save(ui: UI, transaction: Transaction, scope: string, edits: Edit[]) {
+  const summary = review(edits);
+  if (edits.length > 6) {
+    const choice = await ui.select('Review all changes before saving', ['Continue to confirmation', 'Back', ...summary.split('\n')]);
+    if (choice !== 'Continue to confirmation') return;
+  }
+  const detail = edits.length > 6 ? `${edits.length} changes` : summary;
+  const message = `${transaction.notes}\n${detail}\nApply on the next managed launch.`;
+  if (!await ui.confirm(`Save ${scope} choices?`, message)) return;
+  const ignore = transaction.ignore && await ui.confirm('Update .gitignore?', 'Ignore the personal file and its temporary file?');
+  const command = transaction.confirmRoot ? 'confirm-root' : 'save';
+  const consent = ignore ? 'save-ignore' : command;
+  const pairs = edits.map(edit => `${edit.id}\n${edit.action}\n`).join('');
+  return transaction.finish(`${consent}\nbatch\n${pairs}end\n`);
+}
+
+async function editScope(ui: UI, runtime: Runtime, report: Report, transaction: Transaction, shared: boolean) {
+  const scope = shared ? 'shared' : 'personal';
+  const groups = [...sections].map(([key, label]) => `${label} (${report.rows.filter(row => row.kind === key).length})`);
+  const switchScope = `Switch to ${shared ? 'personal' : 'shared'}`;
+  const edits: Edit[] = [];
+  let items: Item[] = [];
+  for (;;) {
+    const draft = new Map<string, string>();
+    for (const { id, action } of edits) {
+      const previous = draft.get(id);
+      draft.set(id, previous ? `${previous} → ${action}` : action);
+    }
+    const labels = items.map(({ id, summary }) => `${id} · ${summary}${draft.has(id) ? ` · draft: ${draft.get(id)}` : ''}`);
+    const saveLabel = `Save (${edits.length})`;
+    const controls = edits.length ? [saveLabel, 'Undo last'] : [];
+    const navigation = items.length ? ['Back', ...labels] : ['Search', 'Category defaults', ...groups,
+      'Active and pending', ...(edits.length ? [] : ['Refresh', switchScope]), 'Cancel'];
+    const title = items.length ? 'Select a resource or default' : `${report.cost}\nLazy startup unavailable`;
+    const selected = await ui.select(`Context · ${scope} · ${edits.length} staged\n${title}`, [...controls, ...navigation]);
+    if (selected === 'Back' || (!selected && items.length)) {
+      items = [];
+    } else if (!selected || selected === 'Cancel') {
+      return 'close';
+    } else if (selected === 'Refresh') {
+      return 'reload';
+    } else if (selected === switchScope) {
+      return 'switch';
+    } else if (selected === 'Active and pending') {
+      ui.notify(runtime.status(), 'info');
+    } else if (selected === 'Undo last') {
+      edits.pop();
+    } else if (selected === saveLabel) {
+      const code = await save(ui, transaction, scope, edits);
+      if (code === undefined) continue;
+      if (code === 4) {
+        const conflict = await ui.select('Concurrent change. Review and reload before editing.', ['Reload', 'Review later']);
+        if (conflict === 'Reload') return 'reload';
+      } else if (code === 0) {
+        ui.notify(runtime.status(), 'info');
+      } else {
+        ui.notify(transaction.themeError || 'Save failed. Check permissions, mode conflicts and Git ignore rules. Run pi-context doctor.', 'error');
+      }
+      return 'close';
+    } else if (items.length) {
+      const item = items[labels.indexOf(selected)];
+      if (!item) continue;
+      if (item.readonly) {
+        ui.notify(item.label, 'info');
+        continue;
+      }
+      const label = item.label + (draft.has(item.id) ? `\nDraft: ${draft.get(item.id)}` : '');
+      const action = await choose(ui, { ...item, label });
+      if (action) edits.push({ id: item.id, action });
+    } else {
+      items = await itemsFor(ui, selected, report, runtime, scope);
+    }
+  }
+}
+
 export async function menu(pi: ExtensionAPI, ui: UI, runtime: Runtime) {
   let shared = false;
   for (;;) {
     const transaction = await preview(runtime.launcher, shared);
     try {
-      const report = inventory(pi, runtime, shared);
-      const { rows, cost } = report;
-      const scope = shared ? 'shared' : 'personal';
-      const groups = [...sections].map(([key, label]) => `${label} (${rows.filter(row => row.kind === key).length})`);
-      const group = await ui.select(`Context · ${scope}\n${cost}\nLazy startup unavailable`,
-        ['Search', 'Refresh', 'Active and pending', `Switch to ${shared ? 'personal' : 'shared'}`, 'Category defaults', ...groups, 'Cancel']);
-      if (!group || group === 'Cancel') return;
-      if (group === 'Refresh') continue;
-      if (group === 'Active and pending') {
-        ui.notify(runtime.status(), 'info');
-        continue;
-      }
-      if (group.startsWith('Switch to ')) {
-        shared = !shared;
-        continue;
-      }
-      const item = await selectItem(ui, report, group, runtime, shared);
-      if (!item) continue;
-      const action = await choose(ui, item);
-      if (!action) return;
-      const change = `${item.id}: ${action}${action === 'disabled' ? ' (clears this rule’s modes)' : ''}`;
-      if (!await ui.confirm(`Save ${scope} choices?`, `${transaction.notes}\n${change}\nApply on the next managed launch.`)) return;
-      const ignore = transaction.ignore && await ui.confirm('Update .gitignore?', 'Ignore the personal file and its temporary file?');
-      const save = transaction.confirmRoot ? 'confirm-root' : 'save';
-      const consent = ignore ? 'save-ignore' : save;
-      const code = await transaction.finish(`${consent}\n${item.id}\n${action}\n`);
-      if (code === 4) {
-        const conflict = await ui.select('Concurrent change. Review and reload before editing.', ['Reload', 'Review later']);
-        if (conflict === 'Reload') continue;
-      } else if (code === 0) {
-        ui.notify(runtime.status(), 'info');
-      } else {
-        ui.notify('Save failed. Check permissions, mode conflicts and Git ignore rules. Run pi-context doctor.', 'error');
-      }
-      return;
+      const result = await editScope(ui, runtime, inventory(pi, runtime, shared), transaction, shared);
+      if (result === 'close') return;
+      if (result === 'switch') shared = !shared;
     } finally {
       await transaction.finish();
     }

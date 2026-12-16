@@ -187,13 +187,19 @@ static bool apply_change(yyjson_mut_doc *doc, const pc_change *change)
     return yyjson_mut_obj_add_str(doc, rule, field, value);
 }
 
-char *pc_changed(const pc_config *config, const pc_change *change, size_t *size)
+char *pc_changed(const pc_config *config, const pc_change *changes, size_t count, size_t *size)
 {
-    if (!config || !pc_valid_id(change->id) || strcmp(change->id, "extension:builtin:pi-context") == 0) return NULL;
+    if (!config || !changes || !count) return NULL;
     yyjson_mut_doc *copy = yyjson_doc_mut_copy(config->doc, NULL);
     if (!copy) return NULL;
-    char *out = NULL;
-    if (apply_change(copy, change)) out = yyjson_mut_write(copy, YYJSON_WRITE_PRETTY, size);
+    for (size_t i = 0; i < count; ++i) {
+        if (!pc_valid_id(changes[i].id) || strcmp(changes[i].id, "extension:builtin:pi-context") == 0 ||
+            !apply_change(copy, &changes[i])) {
+            yyjson_mut_doc_free(copy);
+            return NULL;
+        }
+    }
+    char *out = yyjson_mut_write(copy, YYJSON_WRITE_PRETTY, size);
     yyjson_mut_doc_free(copy);
     return out;
 }

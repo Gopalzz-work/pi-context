@@ -1,0 +1,3 @@
+{
+  "extends": "../build/dev/bridge.json"
+}

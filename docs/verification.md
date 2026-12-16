@@ -15,7 +15,7 @@ CI does not run Linux Pi or the manual menu checks. A passing workflow is not re
 
 ## Windows and Linux
 
-1. Follow [Build](../README.md#build) separately on each OS. Confirm that `node --version`,
+1. Follow [Build](../README.md#optional-managed-launch-build) separately on each OS. Confirm that `node --version`,
    `bun --version`, and the Pi package path refer to that OS. Use Pi 1.10.0.
 2. Run `cmake --build --preset dev`, `ctest --preset dev`, then `bun test tests/integration`.
    The integration tests use the executable in `build/dev`.
@@ -29,13 +29,16 @@ CI does not run Linux Pi or the manual menu checks. A passing workflow is not re
 
 ### Manual menu procedure
 
-Run `bun tests/manual-menu.ts` in a real terminal. The helper creates a temporary home, project,
+In a trusted checkout, run `pi -e ./extension/index.ts`. Use `/context` to toggle two tools.
+Cancel and check `/context status`. Repeat with Apply and check that both states changed. Exit without sending prompts.
+
+For the optional managed path, run `bun tests/manual-menu.ts` in a real terminal. The helper creates a temporary home, project,
 agent directory and loopback provider. It launches from a nested folder. It deletes the temporary data on exit.
 
 1. Enter `/context`. Check that personal scope is selected, category counts are visible, and estimates are labelled.
 2. Refresh. Search for `builtin:read`. Cancel, reopen the manager and confirm the choice is unchanged.
-3. Search for `builtin:read` again and select **Disable**. Confirm the personal destination ends with
-   `.pi/context.local.json`. Save without changing shared scope.
+3. Search for `builtin:read` again and select **Disable**. Use **Back** and disable the skill default.
+   Select **Save (2)**. Confirm both edits and the personal destination ending in `.pi/context.local.json`.
 4. Enter `/context status`. Confirm the saved disable is pending and not enforced.
 5. Exit Pi without sending a model prompt. Require the helper to report success. Record the result and any
    display or keyboard problem. Repeat on the other OS. Do not use the automated RPC tests as a manual sign-off.

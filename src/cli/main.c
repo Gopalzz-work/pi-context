@@ -2,7 +2,6 @@
 #include "../config/native.h"
 #include "../config/store.h"
 #include "../config/internal.h"
-#include "../../include/pi_context/config.h"
 #include "../../include/pi_context/catalog.h"
 #include "paths.h"
 #include <stdio.h>
@@ -143,6 +142,48 @@ static int check_rules(const pc_config *config, const char *name, bool *managed)
     }
 }
 
+static int check_themes(const pc_catalog *catalog)
+{
+    const char *theme = NULL;
+    for (size_t i = 0; i < catalog->count; ++i) {
+        const pc_resource *item = &catalog->items[i];
+        if (!rule_kind(item->id, "theme")) continue;
+        if (item->ambiguous) return pc_error("Ambiguous theme name. Remove duplicate themes.\n");
+        if (!item->available || item->blocked_by || item->decision.state.value != PC_ENABLED) continue;
+        const pc_layer layer = item->decision.state.layer;
+        if (layer != PC_PERSONAL && layer != PC_SHARED) continue;
+        if (theme) return pc_error("Multiple initial themes. Select one theme by name.\n");
+        theme = strrchr(item->id, ':') + 1;
+    }
+    if (!theme) return 0;
+    size_t matches = 0;
+    for (size_t i = 0; i < catalog->count; ++i) {
+        const pc_resource *item = &catalog->items[i];
+        if (rule_kind(item->id, "theme") && item->available &&
+            strcmp(strrchr(item->id, ':') + 1, theme) == 0) ++matches;
+    }
+    return matches == 1 ? 0 : pc_error("Ambiguous theme name. Remove duplicate themes.\n");
+}
+
+static bool selects_theme(const pc_config *config)
+{
+    for (size_t i = 0; ; ++i) {
+        const pc_rule *rule = pc_rule_at(config, i);
+        if (!rule) return false;
+        if (rule->choice.state == PC_ENABLED && strncmp(rule->key, "theme:", 6) == 0) return true;
+    }
+}
+
+int pc_check_saved_themes(const pc_layers *layers)
+{
+    if (!selects_theme(layers->personal) && !selects_theme(layers->shared)) return 0;
+    pc_catalog catalog = {0};
+    const int status = pc_discover(&catalog, layers, NULL, 0) && !catalog.incomplete ?
+        check_themes(&catalog) : pc_error("Cannot verify themes. Check the inventory.\n");
+    pc_catalog_free(&catalog);
+    return status;
+}
+
 static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
 {
     int status = 0;
@@ -150,7 +191,6 @@ static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
     if (!pc_discover(&catalog, layers, NULL, 0) || catalog.incomplete) {
         status = pc_error("Incomplete inventory. Review project trust, paths and package metadata.\n");
     }
-    const char *theme = NULL;
     for (size_t i = 0; !status && i < catalog.count; ++i) {
         const pc_resource *item = &catalog.items[i];
         if (item->unsupported) {
@@ -165,23 +205,8 @@ static int validate_plan(const pc_layers *layers, bool plan, pc_value trust)
         }
         if (!item->available && !*item->parent && item->decision.state.value == PC_ENABLED && !plan &&
             fputs("Optional resource unavailable. The choice is preserved.\n", stderr) == EOF) status = 3;
-        if (!item->available || item->blocked_by || !rule_kind(item->id, "theme") ||
-            item->decision.state.value != PC_ENABLED) continue;
-        const pc_layer layer = item->decision.state.layer;
-        if (layer == PC_PERSONAL || layer == PC_SHARED) {
-            if (theme) status = pc_error("Multiple initial themes. Select one theme by name.\n");
-            theme = strrchr(item->id, ':') + 1;
-        }
     }
-    if (theme) {
-        size_t matches = 0;
-        for (size_t i = 0; i < catalog.count; ++i) {
-            const pc_resource *item = &catalog.items[i];
-            if (rule_kind(item->id, "theme") && item->available &&
-                strcmp(strrchr(item->id, ':') + 1, theme) == 0) ++matches;
-        }
-        if (matches != 1) status = pc_error("Ambiguous theme name. Remove duplicate themes.\n");
-    }
+    if (!status) status = check_themes(&catalog);
     if (!status && plan && !pc_plan(&catalog, layers)) status = 3;
     pc_catalog_free(&catalog);
     return status;

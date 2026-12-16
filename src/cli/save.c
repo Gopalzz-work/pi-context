@@ -1,6 +1,5 @@
 #include "../config/store.h"
 #include "../config/internal.h"
-#include "pi_context/config.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,7 +63,31 @@ static int conflict(void)
     return fputs("Project changed or busy. Review the current file and reload before saving.\n", stderr) == EOF ? 3 : 4;
 }
 
-static int commit(const pc_project *project, const preview *plan, pc_bytes input, bool ignore, char *buffer)
+/* Read the opposite file under the same lock, including files created since preview. */
+static int check_selection(const char *root, pc_destination target, const pc_config *candidate, char *buffer)
+{
+    const bool shared = target == PC_SHARED_FILE;
+    char path[PC_PATH];
+    pc_bytes image;
+    pc_config *other = NULL;
+    if (!pc_join(path, root, shared ? ".pi/context.local.json" : ".pi/context.json") ||
+        !snapshot(path, buffer, &image) ||
+        (image.data && pc_parse(image.data, image.size, &other) != PC_VALID)) {
+        return pc_error("Cannot read the other project file. Check both configurations.\n");
+    }
+    const pc_layers layers = {
+        .personal = shared ? other : candidate,
+        .shared = shared ? candidate : other
+    };
+    int status = pc_check_saved_themes(&layers);
+    /* A personal override must not hide a conflict in a new team configuration. */
+    if (!status && shared && other) status = pc_check_saved_themes(&(pc_layers){.shared = candidate});
+    pc_config_free(other);
+    return status;
+}
+
+static int commit(const pc_project *project, const preview *plan, pc_bytes input,
+                  const pc_config *candidate, bool ignore, char *buffer)
 {
     char cwd[PC_PATH];
     pc_project current;
@@ -77,9 +100,12 @@ static int commit(const pc_project *project, const preview *plan, pc_bytes input
     if (!snapshot(plan->path, buffer, &actual) || !same(plan->expected, actual) ||
         (plan->visibility != PC_UNKNOWN && pc_visibility_of(project->path) != plan->visibility)) {
         result = conflict();
-    } else if (ignore && !add_ignore(lock, project->path, buffer)) {
+    } else {
+        result = check_selection(project->path, plan->target, candidate, buffer);
+    }
+    if (!result && ignore && !add_ignore(lock, project->path, buffer)) {
         result = pc_error("Cannot confirm Git ignore rules. Review .gitignore and .pi/.gitignore before retrying.\n");
-    } else if (!same(plan->expected, input) && !pc_replace(lock, plan->target, input)) {
+    } else if (!result && !same(plan->expected, input) && !pc_replace(lock, plan->target, input)) {
         result = pc_error(ignore ? "Git ignore rules saved, but configuration replacement failed. Check permissions.\n" :
                                    "Cannot replace the configuration. Check permissions and temporary files.\n");
     }
@@ -123,31 +149,60 @@ static bool matches_base(pc_bytes expected, char *scratch)
            memcmp(expected.data, scratch, expected.size) == 0;
 }
 
+enum { EDIT_LIMIT = 4096 };
+
+/* The JSON writer borrows IDs and values, so keep all pairs alive until serialization. */
+static size_t read_changes(pc_change *changes)
+{
+    if (!read_line(changes[0].id, sizeof(changes[0].id))) return 0;
+    size_t count = 1;
+    if (strcmp(changes[0].id, "batch") == 0) {
+        /* EOF between pairs is an interrupted batch, not permission to commit. */
+        count = 0;
+        for (;;) {
+            pc_change next = {0};
+            if (!read_line(next.id, sizeof(next.id))) return 0;
+            if (strcmp(next.id, "end") == 0) break;
+            if (count == EDIT_LIMIT || !read_line(next.action, sizeof(next.action))) return 0;
+            changes[count++] = next;
+        }
+    } else if (!read_line(changes[0].action, sizeof(changes[0].action))) return 0;
+    return fgetc(stdin) == EOF && !ferror(stdin) ? count : 0;
+}
+
+static bool unchanged(const pc_config *base, const pc_config *updated, const pc_change *changes, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const char *id = changes[i].id;
+        const bool category = strchr(id, ':') == NULL;
+        const pc_choice old = pc_lookup(base, id, category);
+        const pc_choice next = pc_lookup(updated, id, category);
+        if (old.state != next.state || old.exposure != next.exposure || old.startup != next.startup) return false;
+    }
+    return true;
+}
+
 static int edit(const pc_project *project, const preview *plan, bool ignore, char *scratch)
 {
-    pc_change change = {0};
-    if (!read_line(change.id, sizeof(change.id)) || !read_line(change.action, sizeof(change.action)) ||
-        fgetc(stdin) != EOF || ferror(stdin)) return pc_error("Invalid edit request. Reload the selection.\n");
     const pc_bytes empty = {"{\"version\":1}", 13};
     const pc_bytes base = plan->expected.data ? plan->expected : empty;
     pc_config *config = NULL;
     if (pc_parse(base.data, base.size, &config) != PC_VALID) return pc_error("Check the original configuration.\n");
+    pc_change *changes = calloc(EDIT_LIMIT, sizeof(*changes));
+    const size_t count = changes ? read_changes(changes) : 0;
     size_t size = 0;
-    char *json = pc_changed(config, &change, &size);
+    char *json = pc_changed(config, changes, count, &size);
     pc_config *validated = NULL;
     int result = 0;
     if (!json || pc_parse(json, size, &validated) != PC_VALID) {
         result = pc_error("Invalid edit. Enable the resource before changing its modes.\n");
     } else {
-        const bool category = strchr(change.id, ':') == NULL;
-        const pc_choice old = pc_lookup(config, change.id, category);
-        const pc_choice next = pc_lookup(validated, change.id, category);
-        const bool unchanged = old.state == next.state && old.exposure == next.exposure && old.startup == next.startup;
-        const pc_bytes updated = unchanged ? plan->expected : (pc_bytes){json, size};
-        result = commit(project, plan, updated, ignore, scratch);
+        const pc_bytes updated = unchanged(config, validated, changes, count) ? plan->expected : (pc_bytes){json, size};
+        result = commit(project, plan, updated, validated, ignore, scratch);
     }
     pc_config_free(validated);
     free(json);
+    free(changes);
     pc_config_free(config);
     return result;
 }
@@ -169,8 +224,9 @@ static int request(const pc_project *project, const preview *plan, char *documen
     if (!feof(stdin) || ferror(stdin) || pc_parse(document, count, &validated) != PC_VALID) {
         return pc_error("Invalid save document. Supply only version 1 resource choices up to 1 MiB.\n");
     }
+    const int result = commit(project, plan, (pc_bytes){document, count}, validated, ignore, scratch);
     pc_config_free(validated);
-    return commit(project, plan, (pc_bytes){document, count}, ignore, scratch);
+    return result;
 }
 
 int pc_save(const pc_project *project, pc_input input, bool shared)

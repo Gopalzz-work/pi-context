@@ -103,6 +103,43 @@ test('Git consent, tracked warnings and two independent writers preserve the win
   });
 }, 60_000);
 
+test('theme saves check the final choices in both files before writing', async () => {
+  await withHost(async ({ cwd, agent, env }) => {
+    const dir = join(cwd, '.pi');
+    const file = join(dir, 'context.local.json');
+    const shared = join(dir, 'context.json');
+    mkdirSync(dir);
+    mkdirSync(join(agent, 'themes'));
+    for (const name of ['day', 'night']) {
+      writeFileSync(join(agent, 'themes', `${name}.json`), JSON.stringify({ name }));
+    }
+    const enabled = { state: 'enabled' };
+    const day = JSON.stringify({ version: 1, resources: { 'theme:global:day': enabled } });
+    const night = JSON.stringify({ version: 1, resources: { 'theme:global:night': enabled } });
+    writeFileSync(shared, day);
+    writeFileSync(file, valid);
+    const pending = await prepare(cwd, env);
+    const rejected = await pending.finish('save', night);
+    expect(rejected.code).toBe(2);
+    expect(rejected.error).toContain('Multiple initial themes');
+    expect(readFileSync(file, 'utf8')).toBe(valid);
+    const swap = JSON.stringify({ version: 1, resources: {
+      'theme:global:night': enabled, 'theme:global:day': { state: 'disabled' }, 'theme:global:missing': enabled,
+    } });
+    expect((await (await prepare(cwd, env)).finish('save', swap)).code).toBe(0);
+    const both = JSON.stringify({ version: 1, resources: { 'theme:global:day': enabled, 'theme:global:night': enabled } });
+    expect((await (await prepare(cwd, env, true)).finish('save', both)).code).toBe(2);
+    expect(readFileSync(shared, 'utf8')).toBe(day);
+    expect(readFileSync(file, 'utf8')).toBe(swap);
+    expect(spawnSync([exe, 'doctor'], { cwd, env }).exitCode).toBe(0);
+    writeFileSync(join(agent, 'themes/duplicate.json'), '{"name":"day"}');
+    const ambiguous = await (await prepare(cwd, env)).finish('save', valid);
+    expect(ambiguous.code).toBe(2);
+    expect(ambiguous.error).toContain('Ambiguous theme name');
+    expect(readFileSync(file, 'utf8')).toBe(swap);
+  });
+}, 45_000);
+
 test('a redirect after preview cannot write outside the approved project', async () => {
   await withHost(async ({ root, cwd, env }) => {
     git(cwd, env, 'init', '-q');

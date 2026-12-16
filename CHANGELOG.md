@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- Reject conflicting initial themes before saving a batch or a replacement file. Keep the previous choices intact.
+
 ### Added
+
+- Use `/context` in plain Pi to select multiple active tools for the current session without a launcher.
+- Stage, undo and save several managed project choices together in one `/context` command.
 
 - Added the searchable editor, pending-restart status, declaration estimates, MCP exposure modes and replay checks.
 - Added the [release checklist](docs/verification.md) and a disposable manual menu fixture.

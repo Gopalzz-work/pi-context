@@ -4,7 +4,18 @@ Use project-specific Pi resources without editing native settings. This is a loc
 **Do not release it until [#18](https://github.com/Gopalzz-work/pi-context/issues/18) passes.**
 The compatibility target is Pi **1.10.0**. Other builds are not verified.
 
-## Build
+## Use with plain Pi
+
+No build or launcher is required. Copy `extension/index.ts` and `extension/menu.ts` into
+`~/.pi/agent/extensions/pi-context/`. Start `pi` or run `/reload`. To try it from a trusted
+checkout without installing it, run `pi -e ./extension/index.ts`.
+
+Open **/context**. Select tools to toggle them. Search narrows the list without losing selections.
+Choose **Apply** once, or **Cancel** to discard all changes. **/context status** lists active tools.
+This changes the current session only. It does not write project files or control what starts.
+Inactive codemode and deferred tools can still run.
+
+## Optional managed launch: build
 
 Use a trusted checkout, including the bundled yyjson 0.13.0 source. The build needs Git, CMake 3.22 or later,
 Ninja, a C11 compiler, Node.js 22.19 or later, and the installed Pi package and dependencies for your OS.
@@ -45,7 +56,8 @@ Start from the same directory as a saved session. A cross-directory resume is re
 An ordinary `pi` command is unchanged and does **not** enforce project choices.
 
 Open **/context**. Use the displayed command name if an extension also registers that name.
-Search by name or source. Check the destination, then confirm one change at a time.
+Search by name or source. Select multiple resources or defaults. Use **Back** to change categories.
+Choose **Save** and review the destination and all changes together.
 Personal changes go to `.pi/context.local.json`. Select shared scope explicitly to edit `.pi/context.json`.
 The nearest Git worktree defines the project. Outside Git, the nearest ancestor with either file wins.
 Confirm the proposed root before the first save outside Git.

@@ -31,6 +31,9 @@ Use `list --json` to find the exact resource ID. An enabled exception overrides 
 category default, but not a disabled package or Pi's project trust decision.
 
 Use a single explicit enabled theme to choose the initial interactive theme.
+To switch themes, disable the old theme and enable the new one in the same save.
+The editor and the save command reject conflicting initial themes before writing either file or updating Git ignore rules.
+They check the combined choices and, for shared saves, the shared choices without personal overrides.
 A missing theme produces a warning. Duplicate theme names block a selection.
 Use only state choices for skills, prompts, themes, packages and extensions.
 Use `eager` for a server that should connect at startup. Pi 1.10.0 cannot provide lazy startup.
@@ -39,15 +42,29 @@ Do not pass resource overrides, package commands or a different agent directory 
 Set the native agent directory before starting the launcher. The internal plan carries local paths;
 do not publish it. See [compatibility](compatibility.md) for limits.
 
-## In-session editor
+## Plain Pi
+
+With the [extension installed](../README.md#use-with-plain-pi), run `pi` and open `/context`.
+Select a tool to toggle its active state. An asterisk marks a change. Select it again to undo.
+Search keeps your other selections. Apply changes the active list once for this session.
+Cancel discards the list. Use `/context status` to see the active tools.
+
+This menu does not enforce project restrictions. It cannot prevent extensions or servers from starting.
+Pi can still call inactive deferred and codemode tools. The rest of this guide describes managed sessions.
+
+## Managed editor
 
 Open `/context`. If another extension uses that name, Pi assigns a suffix.
 Use the command shown in the **Project choices** notification. Add `status` to inspect pending changes.
 Search by name or source, or choose a category to see its members. Refresh repeats read-only discovery.
 The menu reports only the tool registrations it can identify. Unknown tool counts do not mean zero tools.
 
-Select one resource or category default. Personal scope is the default. Select **Switch to shared**
-to edit the team file. Check the destination and the proposed edit before you confirm.
+Personal scope is the default. Select **Switch to shared** before editing to change the team file.
+Select a resource or default, choose an action and continue in the same list.
+Use **Back** to edit another category without losing the draft. **Undo last** removes the last action.
+**Save** shows the destination and all actions in order. Confirm once to save the batch.
+Decline to continue editing. **Cancel** at the main menu discards the draft.
+Refresh and scope changes are available only with an empty draft.
 Disabling a rule clears its local exposure and startup fields. It does not erase any child preferences.
 If a concurrent edit prevents a save, choose **Reload** and reapply your choice to the new revision.
 

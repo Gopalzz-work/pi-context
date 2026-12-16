@@ -12,7 +12,8 @@ typedef struct {
     char action[32];
 } pc_change;
 /* Borrowed inputs. The caller frees the returned JSON. */
-char *pc_changed(const pc_config *config, const pc_change *change, size_t *size);
+char *pc_changed(const pc_config *config, const pc_change *changes, size_t count, size_t *size);
+int pc_check_saved_themes(const pc_layers *layers);
 bool pc_valid_id(const char *id);
 pc_choice pc_lookup(const pc_config *config, const char *id, bool category);
 #endif

@@ -1,6 +1,6 @@
 import { spawn, spawnSync, which } from 'bun';
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { withHost } from '../fixtures/pi-host.ts';
 import { comparePrefix } from '../fixtures/replay.ts';
@@ -9,8 +9,9 @@ import { mcpServer } from '../fixtures/mcp-server.ts';
 const exe = resolve(import.meta.dir, '../../build/dev', process.platform === 'win32' ? 'pi-context.exe' : 'pi-context');
 type Answer = string | boolean | (() => boolean);
 
-async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns = false) {
-  const child = spawn([exe, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', '--no-approve'], {
+async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns = false, cli?: string) {
+  const start = cli ? ['node', cli] : [exe];
+  const child = spawn([...start, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', '--no-approve'], {
     cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
   });
   const timer = setTimeout(() => child.kill(), 75_000);
@@ -74,6 +75,27 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
   }
 }
 
+test('ordinary Pi loads the extension without a launcher and applies multiple toggles only on Apply', async () => {
+  await withHost(async ({ cwd, agent, env, wire, cli }) => {
+    const folder = join(agent, 'extensions/extension');
+    mkdirSync(folder, { recursive: true });
+    for (const file of ['index.ts', 'menu.ts']) copyFileSync(resolve(import.meta.dir, '../../extension', file), join(folder, file));
+    const changes = ['read · active', 'Search', 'write', 'write · active'];
+    await drive(cwd, env, [...changes, 'Cancel'], true, cli);
+    expect(comparePrefix(wire.requests[0], wire.requests[1])).toBeNull();
+    const result = await drive(cwd, env, [...changes, 'Apply (2)'], true, cli);
+    expect(result.text).toContain('Active tools');
+    const before = JSON.stringify(wire.requests[2].tools);
+    const after = JSON.stringify(wire.requests[3].tools);
+    for (const name of ['read', 'write']) {
+      expect(before).toContain(`"name":"${name}"`);
+      expect(after).not.toContain(`"name":"${name}"`);
+    }
+    expect(after).toContain('"name":"bash"');
+    expect(existsSync(join(cwd, '.pi'))).toBe(false);
+  });
+}, 160_000);
+
 const read = ['Search', 'builtin:read', 'tool:builtin:read'];
 
 test('resolved manager command supports search, refresh, cancellation and first personal save', async () => {
@@ -82,7 +104,7 @@ test('resolved manager command supports search, refresh, cancellation and first 
     writeFileSync(join(agent, 'extensions/collision.ts'), `export default function(pi) {
       pi.registerCommand('context', { description: 'Inspect project resource choices', async handler() {} });
     }`);
-    const cancelled = await drive(cwd, env, ['Refresh', ...read, 'Disable', false], true);
+    const cancelled = await drive(cwd, env, ['Refresh', ...read, 'Disable', 'Save (1)', false, 'Back', 'Cancel'], true);
     expect(wire.requests.length).toBe(2);
     expect(comparePrefix(wire.requests[0], wire.requests[1])).toBeNull();
     expect(cancelled.command).toMatch(/^context:\d+$/);
@@ -90,12 +112,56 @@ test('resolved manager command supports search, refresh, cancellation and first 
     expect(cancelled.text).toContain('Estimated declaration tokens');
     expect(cancelled.text).toContain('context.local.json');
     expect(existsSync(join(cwd, '.pi'))).toBe(false);
-    const saved = await drive(cwd, env, [...read, 'Disable', true]);
+    const saved = await drive(cwd, env, [...read, 'Disable', 'Save (1)', true]);
     expect(saved.text).toContain('not enforced');
     const doc = JSON.parse(readFileSync(join(cwd, '.pi/context.local.json'), 'utf8'));
     expect(doc.resources['tool:builtin:read'].state).toBe('disabled');
     expect(existsSync(join(cwd, '.pi/context.json'))).toBe(false);
     expect(wire.requests.length).toBe(2);
+  });
+}, 160_000);
+
+test('one menu retains search results, supports undo and saves a mixed batch once', async () => {
+  await withHost(async ({ cwd, env }) => {
+    const changes = ['Search', 'builtin:', 'tool:builtin:read', 'Disable', 'tool:builtin:write', 'Disable',
+      'Undo last', 'tool:builtin:write', 'Cancel', 'Back', 'Category defaults', 'skill', 'Disable',
+      'server', 'Enable', 'server', 'Compact'];
+    const file = join(cwd, '.pi/context.local.json');
+    await drive(cwd, env, [...changes, 'Back', 'Cancel']);
+    expect(existsSync(file)).toBe(false);
+    const result = await drive(cwd, env, [...changes, 'Save (4)', () => {
+      expect(existsSync(file)).toBe(false);
+      return true;
+    }]);
+    expect(result.text.match(/Save personal choices\?/g)).toHaveLength(1);
+    expect(result.text).toContain('tool:builtin:read: disabled');
+    expect(result.text).toContain('server: compact');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      version: 1, resources: { 'tool:builtin:read': { state: 'disabled' } },
+      defaults: { skill: { state: 'disabled' }, server: { state: 'enabled', exposure: 'compact' } },
+    });
+  });
+}, 160_000);
+
+test('a conflicting theme batch leaves the original file intact and a theme swap succeeds', async () => {
+  await withHost(async ({ cwd, agent, env, cli }) => {
+    mkdirSync(join(cwd, '.pi'));
+    mkdirSync(join(agent, 'themes'));
+    const source = readFileSync(resolve(cli, '../../modes/interactive/theme/dark.json'), 'utf8');
+    for (const name of ['day', 'night']) {
+      writeFileSync(join(agent, 'themes', `${name}.json`), JSON.stringify({ ...JSON.parse(source), name }));
+    }
+    const file = join(cwd, '.pi/context.local.json');
+    const original = '{"version":1,"resources":{"theme:global:day":{"state":"enabled"}}}';
+    writeFileSync(file, original);
+    const start = ['Themes', 'theme:global:night', 'Enable'];
+    const result = await drive(cwd, env, [...start, 'Back', 'Category defaults', 'skill', 'Disable', 'Save (2)', true]);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    expect(result.text).toContain('Multiple initial themes');
+    await drive(cwd, env, [...start, 'theme:global:day', 'Disable', 'Save (2)', true]);
+    expect(JSON.parse(readFileSync(file, 'utf8')).resources).toEqual({
+      'theme:global:day': { state: 'disabled' }, 'theme:global:night': { state: 'enabled' },
+    });
   });
 }, 160_000);
 
@@ -105,13 +171,13 @@ test('shared selection is explicit and conflicting writers require review', asyn
     const file = join(cwd, '.pi/context.json');
     writeFileSync(file, '{"version":1}');
     const update = '{"version":1,"defaults":{"skill":{"state":"disabled"}}}';
-    const conflict = await drive(cwd, env, ['Switch to shared', ...read, 'Disable', () => {
+    const conflict = await drive(cwd, env, ['Switch to shared', ...read, 'Disable', 'Back', 'Category defaults', 'prompt', 'Disable', 'Save (2)', () => {
       writeFileSync(file, update);
       return true;
     }, 'Review later']);
     expect(conflict.text).toContain('reload');
     expect(readFileSync(file, 'utf8')).toBe(update);
-    await drive(cwd, env, ['Switch to shared', ...read, 'Disable', true]);
+    await drive(cwd, env, ['Switch to shared', ...read, 'Disable', 'Save (1)', true]);
     const saved = JSON.parse(readFileSync(file, 'utf8'));
     expect(saved.defaults.skill.state).toBe('disabled');
     expect(saved.resources['tool:builtin:read'].state).toBe('disabled');
@@ -125,7 +191,7 @@ test('an absent no-op still checks concurrent creation and shows the edited scop
     const competing = '{"version":1,"resources":{"tool:builtin:read":{"state":"disabled"}}}';
     mkdirSync(join(cwd, '.pi'));
     writeFileSync(join(cwd, '.pi/context.json'), '{"version":1,"defaults":{"tool":{"state":"disabled"}}}');
-    const conflict = await drive(cwd, env, [...read, 'Inherit state', () => {
+    const conflict = await drive(cwd, env, [...read, 'Inherit state', 'Save (1)', () => {
       writeFileSync(file, competing);
       return true;
     }, 'Review later']);
@@ -141,7 +207,7 @@ test('empty categories still display and edit the saved default in the selected 
     mkdirSync(join(cwd, '.pi'));
     const file = join(cwd, '.pi/context.json');
     writeFileSync(file, '{"version":1,"defaults":{"server":{"state":"disabled"}}}');
-    const response = await drive(cwd, env, ['Switch to shared', 'Category defaults', 'server', 'Enable', true]);
+    const response = await drive(cwd, env, ['Switch to shared', 'Category defaults', 'server', 'Enable', 'Save (1)', true]);
     expect(response.text).toContain('shared: disabled/inherit/inherit');
     expect(response.text).toContain('not enforced');
     expect(JSON.parse(readFileSync(file, 'utf8')).defaults.server.state).toBe('enabled');
@@ -163,13 +229,13 @@ test('Git consent and a no-op menu save leave the active prefix and disabled res
       const original = JSON.stringify({ version: 1, resources: { 'tool:builtin:read': { state: 'enabled' },
         'extension:global:never': { state: 'disabled' }, 'server:global:sample': { state: 'disabled' } } });
       writeFileSync(file, original);
-      const result = await drive(cwd, env, ['Refresh', ...read, 'Enable', true, false], true);
+      const result = await drive(cwd, env, ['Refresh', ...read, 'Enable', 'Save (1)', true, false], true);
       expect(result.text).toContain('.gitignore');
       expect(existsSync(join(cwd, '.gitignore'))).toBe(false);
       expect(readFileSync(file, 'utf8')).toBe(original);
       expect(wire.requests.length).toBe(2);
       expect(comparePrefix(wire.requests[0], wire.requests[1])).toBeNull();
-      await drive(cwd, env, [...read, 'Enable', true, true]);
+      await drive(cwd, env, [...read, 'Enable', 'Save (1)', true, true]);
       expect(readFileSync(join(cwd, '.gitignore'), 'utf8')).toContain('/.pi/context.local.json');
       expect(existsSync(join(cwd, 'started'))).toBe(false);
       expect(server.counts.requests).toBe(0);
