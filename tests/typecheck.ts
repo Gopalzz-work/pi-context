@@ -10,7 +10,10 @@ const build = resolve(import.meta.dir, '../build');
 mkdirSync(build, { recursive: true });
 writeFileSync(join(build, 'pi-types.json'), JSON.stringify({
   compilerOptions: {
-    paths: { [sdk]: [join(pkg, 'dist/index.d.ts')] },
+    paths: {
+      [sdk]: [join(pkg, 'dist/index.d.ts')],
+      '@earendil-works/pi-tui': [resolve(pkg, '../pi-tui/dist/index.d.ts')],
+    },
     typeRoots: [resolve(pkg, '../../@types')],
   },
 }));

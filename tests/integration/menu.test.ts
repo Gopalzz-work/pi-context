@@ -117,6 +117,19 @@ function installPlain(agent: string) {
   }
 }
 
+test('interactive toggles keep focus on the same skill as Apply and Save appear and disappear', async () => {
+  await withHost(async ({ agent, run }) => {
+    installPlain(agent);
+    for (let i = 10; i < 30; i++) {
+      const name = `sample-${i}`;
+      const dir = join(agent, 'skills', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: test skill\n---\nbody`);
+    }
+    await run([join(import.meta.dir, '../fixtures/menu-focus.mjs')]);
+  });
+}, 60_000);
+
 test('ordinary Pi loads the extension without a launcher and applies multiple toggles only on Apply', async () => {
   await withHost(async ({ cwd, agent, env, wire, cli }) => {
     installPlain(agent);
