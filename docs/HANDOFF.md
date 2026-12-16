@@ -2,6 +2,7 @@
 
 Use [plain Pi](../README.md) only. The current [specification](specs/2026-12-16-plain-pi.md) and
 [ADR 0008](adr/0008-plain-pi.md) supersede the earlier launcher plans and decisions.
+For project saves, the [startup specification](specs/2026-12-16-project-startup.md) and [ADR 0009](adr/0009-native-project-overrides.md) apply.
 Treat old launcher issues as historical context, not instructions to restore the launcher.
 
 ## Verification

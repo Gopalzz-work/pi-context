@@ -10,6 +10,7 @@ Copy these files from `extension/` into `~/.pi/agent/extensions/pi-context/`:
 - `index.ts`
 - `plain.ts`
 - `preferences.ts`
+- `startup.ts`
 - `compaction.ts`
 
 For the optional recommendation skill, copy [the trim-context folder](.pi/skills/trim-context/)
@@ -40,7 +41,14 @@ For example, if a skill named `cad-drawing` is active, enter `/context trim skil
 Review the list, choose **Continue**, then **Apply**. **Cancel** discards the draft.
 
 For individual changes, open **/context**. Search by name or browse Packages, Extensions, Skills,
-MCP Servers, Tools, Prompts or Themes. Filters do not stop connections or unload code.
+MCP Servers, Tools, Prompts or Themes. **Apply** changes only the current session.
+
+To remove a package's commands or stop an MCP connection at startup:
+
+1. Start Pi at the trusted project root.
+2. Disable the item under **Packages** or **MCP Servers**.
+3. Select **Save for project**. Review the project files in the confirmation.
+4. Restart Pi in the same folder. To undo, enable the item, save and restart again.
 
 See [configuration](docs/configuration.md), [compatibility](docs/compatibility.md) and
 [offline verification](docs/verification.md).
