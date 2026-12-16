@@ -3,13 +3,14 @@ import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { describeModel, pickModel, registerCompaction, type Selection } from './compaction.ts';
-import { key, preferences, type Choices } from './preferences.ts';
+import { key, preferences, type Choices, type Managed } from './preferences.ts';
+import { canSaveStartup, startupPlan } from './startup.ts';
 
 const hints = {
-  Packages: 'Filter package tools, skills and prompts. To change startup, use pi config and restart Pi.',
+  Packages: 'Apply filters this session. Save at the trusted project root to disable package resources on restart.',
   Extensions: 'Filter tools only. Commands and hooks stay loaded. Use pi config and restart to unload.',
   Skills: 'Hide skill descriptions on the next turn and skip /skill: expansion.',
-  'MCP Servers': 'Filter server tool calls, not connections. Use /mcp for startup and exposure.',
+  'MCP Servers': 'Apply filters tool calls. Save at the trusted project root to disable configured servers on restart.',
   Tools: 'Filter tool calls. Indirect tools keep their native exposure when allowed.',
   Prompts: 'Skip expansion of selected prompt commands. Autocomplete entries remain.',
   Themes: 'Choose one theme for this project. Pi settings stay unchanged.',
@@ -72,11 +73,13 @@ function configuredServers(directory: string): string[] {
   return [];
 }
 
-function inventory(pi: ExtensionAPI, ctx: ExtensionCommandContext, self: string, originals: Choices, theme?: string) {
+function inventory(pi: ExtensionAPI, ctx: ExtensionCommandContext, self: string, originals: Choices, theme?: string, managed: Managed[] = []) {
   const rows = new Map<string, Row>();
   const add = (row: Row) => rows.set(row.id, row);
   function addPackage(source: string) {
-    add({ group: 'Packages', name: packageName(source), id: packageId(source), parents: [], initial: true, detail: '' });
+    const target = packageId(source);
+    const id = managed.find(item => item.target === target)?.id ?? target;
+    add({ group: 'Packages', name: packageName(source), id, parents: [], initial: true, detail: '' });
   }
   function addExtension(info: SourceInfo) {
     if (resolve(info.path) === self || info.source === 'builtin' || info.source === 'sdk') return;
@@ -131,8 +134,8 @@ function inventory(pi: ExtensionAPI, ctx: ExtensionCommandContext, self: string,
     if (duplicates.has(`${row.group}:${row.name}`)) row.name += ` [${row.id.slice(0, 10)}]`;
     if (!['Packages', 'Extensions', 'MCP Servers'].includes(row.group)) continue;
     const count = counts.get(row.id) ?? 0;
-    row.readonly = !count && row.group !== 'MCP Servers';
-    const empty = row.readonly ? 'startup only' : 'tools unknown · see /mcp';
+    row.readonly = !count && row.group === 'Extensions';
+    const empty = row.group === 'MCP Servers' ? 'tools unknown · see /mcp' : 'startup only';
     const unit = row.group === 'Packages' ? 'resources' : 'tools';
     row.detail = count ? `${count} known ${unit}` : empty;
   }
@@ -176,6 +179,7 @@ async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], curren
   const { ui } = ctx;
   const draft = new Map(current);
   let rows = inventory();
+  const native = store && canSaveStartup(store.root, ctx.cwd, ctx.isProjectTrusted());
   let compactionModel = currentModel;
   if (args) {
     const [action, ...targets] = args.split(/\s+/);
@@ -193,7 +197,8 @@ async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], curren
     const modelLabel = `Compaction model · ${describeModel(compactionModel)}${compactionModel === currentModel ? '' : ' *'}`;
     const pending = differences(current, draft) + Number(compactionModel !== currentModel);
     const controls = pending ? [`Apply (${pending}) · this session`] : [];
-    if (store && (differences(store.saved, draft) || store.compactionModel !== compactionModel)) controls.push('Save for project');
+    const migrate = native && rows.some(row => ['Packages', 'MCP Servers'].includes(row.group) && draft.get(row.id) === false);
+    if (store && (migrate || differences(store.saved, draft) || store.compactionModel !== compactionModel)) controls.push('Save for project');
     const items = rows.filter(row => (!group || row.group === group) && (search === undefined ||
       `${row.name} ${row.detail} ${row.group}`.toLowerCase().includes(search)));
     const inside = group || search !== undefined;
@@ -227,9 +232,25 @@ async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], curren
       }
       if (option === 'Startup and reload help') ui.notify(`${hints.Extensions}\n${hints['MCP Servers']}\n${hints.Tools}`, 'info');
     } else if (selected === 'Save for project' && store && compactionModel !== null) {
-      if (await ui.confirm('Save personal preferences and apply?', `Project: ${store.root}\nCompaction: ${describeModel(compactionModel)}\nThis does not change Pi startup or permissions.`)) {
-        store.save(draft, compactionModel);
-        ui.notify('Saved project preferences.', 'info');
+      if (!native && store.managed.some(item => draft.get(item.id) !== false)) {
+        ui.notify('To restore startup settings, start Pi at the trusted project root.', 'warning');
+        continue;
+      }
+      const plan = native ? startupPlan(store.root, getAgentDir(), rows, draft, store.managed) : undefined;
+      const files = plan?.updates.map(update => `.pi/${basename(update.file)}`).join(', ');
+      let scope = native ? 'Private preferences only. No startup changes.'
+        : 'Private preferences only. Start Pi at the trusted project root to change startup.';
+      if (files && plan) {
+        const changes = [...plan.managed, ...store.managed].filter(item => !plan.managed.includes(item) || !store.managed.includes(item));
+        const summary = changes.map(item => {
+          const name = rows.find(row => row.id === item.id)?.name ?? item.id.slice(0, 10);
+          return `${draft.get(item.id) === false ? 'Disable' : 'Restore'} ${name}`;
+        });
+        scope = `Write ${files}. These files can contain local paths. Restart Pi to change startup.\n${summary.join('\n')}`;
+      }
+      if (await ui.confirm('Save project preferences and apply?', `Project: ${store.root}\nCompaction: ${describeModel(compactionModel)}\n${scope}`)) {
+        store.save(draft, compactionModel, plan);
+        ui.notify(files ? `Saved ${files}. Restart Pi to use the startup settings.` : 'Saved private preferences.', 'info');
         return { draft, compactionModel };
       }
     } else if (selected === `Apply (${pending}) · this session`) return { draft, compactionModel };
@@ -351,7 +372,7 @@ export function plainContext(pi: ExtensionAPI, self: string) {
 
   return async (ctx: ExtensionCommandContext, args: string) => {
     if (args !== 'status') {
-      const result = await edit(ctx, () => inventory(pi, ctx, self, originals, initialTheme),
+      const result = await edit(ctx, () => inventory(pi, ctx, self, originals, initialTheme, store?.managed),
         current, compactionModel, args, store);
       if (!result) return;
       compactionModel = result.compactionModel;
@@ -359,7 +380,7 @@ export function plainContext(pi: ExtensionAPI, self: string) {
     }
     const names = pi.getActiveTools();
     ctx.ui.notify(`Active tools (${names.length}): ${names.join(', ') || 'none'}\n` +
-      `${current.size} overrides · ${store?.saved.size ?? 0} saved · startup unchanged\n` +
+      `${current.size} overrides · ${store?.saved.size ?? 0} saved · ${store?.managed.length ?? 0} managed startup overrides\n` +
       `Compaction: ${describeModel(compactionModel)} · saved: ${store ? describeModel(store.compactionModel) : 'unavailable'}`, 'info');
   };
 }

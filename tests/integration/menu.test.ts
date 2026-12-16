@@ -9,8 +9,8 @@ import { key, preferences } from '../../extension/preferences.ts';
 
 type Answer = string | boolean;
 
-async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns: boolean, cli: string, input?: string, compact = false) {
-  const child = spawn(['node', cli, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', '--no-approve'], {
+async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns: boolean, cli: string, input?: string, compact = false, trusted = false) {
+  const child = spawn(['node', cli, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', trusted ? '--approve' : '--no-approve'], {
     cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
   });
   const timer = setTimeout(() => child.kill(), 75_000);
@@ -22,6 +22,7 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
   const decoder = new TextDecoder();
   let buffer = '';
   let command = '';
+  let commands: string[] = [];
   let phase = 'start';
   try {
     await send({ type: 'get_commands' });
@@ -32,6 +33,7 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
         const event = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
         if (event.type === 'response' && event.command === 'get_commands') {
+          commands = event.data.commands.map((c: { name: string }) => c.name);
           command = event.data.commands.find((c: { sourceInfo: { path: string } }) =>
             c.sourceInfo.path.replaceAll('\\', '/').endsWith('/extension/index.ts'))?.name;
           if (!command) throw new Error('No manager command');
@@ -74,7 +76,7 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
     }
     expect(await child.exited).toBe(0);
     expect(answers.length).toBe(0);
-    return { command, text: events.join('\n') };
+    return { command, commands, text: events.join('\n') };
   } finally {
     clearTimeout(timer);
     if (child.exitCode === null) child.kill();
@@ -110,7 +112,7 @@ test('plain preferences isolate non-Git folders under home and reject stale save
 function installPlain(agent: string) {
   const folder = join(agent, 'extensions/extension');
   mkdirSync(folder, { recursive: true });
-  for (const file of ['index.ts', 'plain.ts', 'preferences.ts', 'compaction.ts']) {
+  for (const file of ['index.ts', 'plain.ts', 'preferences.ts', 'compaction.ts', 'startup.ts']) {
     copyFileSync(resolve(import.meta.dir, '../../extension', file), join(folder, file));
   }
 }
@@ -134,6 +136,56 @@ test('ordinary Pi loads the extension without a launcher and applies multiple to
     expect(existsSync(join(cwd, '.pi'))).toBe(false);
   });
 }, 160_000);
+
+test('native project save removes package commands and stops MCP connections on the next start', async () => {
+  const server = mcpServer();
+  try {
+    await withHost(async ({ cwd, agent, env, cli }) => {
+      installPlain(agent);
+      const project = join(cwd, '.pi');
+      mkdirSync(project);
+      const settings = join(project, 'settings.json');
+      const mcp = join(project, 'mcp.json');
+      const original = { quietStartup: true, extensions: ['-builtin:llama.cpp'] };
+      writeFileSync(settings, JSON.stringify(original));
+      const global = JSON.stringify({ packages: ['./cad-kit'] });
+      writeFileSync(join(agent, 'settings.json'), global);
+      const globalMcp = JSON.stringify({ mcpServers: { sample: { url: server.url, exposure: 'direct', headers: { Test: 'private' } } } });
+      writeFileSync(join(agent, 'mcp.json'), globalMcp);
+      mkdirSync(join(agent, 'cad-kit/pi/skills/part'), { recursive: true });
+      writeFileSync(join(agent, 'cad-kit/package.json'), JSON.stringify({ pi: { skills: ['./pi/skills'] } }));
+      writeFileSync(join(agent, 'cad-kit/pi/skills/part/SKILL.md'), '---\nname: part\ndescription: make a part\n---\nbody');
+      const menu = (answers: Answer[]) => drive(cwd, env, answers, true, cli, undefined, false, true);
+      const toggle = ['Packages', 'cad-kit', 'Back', 'MCP Servers', 'sample'];
+      const before = await menu([...toggle, 'Save for project', false, 'Cancel']);
+      expect(before.commands).toContain('skill:part');
+      expect(existsSync(mcp)).toBe(false);
+      expect(readFileSync(settings, 'utf8')).toBe(JSON.stringify(original));
+      await menu([...toggle, 'Apply (2)']);
+      expect(existsSync(mcp)).toBe(false);
+      expect(readFileSync(settings, 'utf8')).toBe(JSON.stringify(original));
+      const saved = await menu([...toggle, 'Save for project', true]);
+      expect(saved.text).toContain('Saved');
+      expect(saved.text).toContain('.pi/settings.json');
+      expect(saved.text).toContain('.pi/mcp.json');
+      expect(JSON.parse(readFileSync(mcp, 'utf8'))).toEqual({ mcpServers: { sample: { enabled: false } } });
+      expect(JSON.parse(readFileSync(settings, 'utf8')).packages).toHaveLength(1);
+      const connections = server.counts.connect;
+      expect(connections).toBeGreaterThan(0);
+      const after = await menu([...toggle, 'Save for project', true]);
+      expect(after.commands).not.toContain('skill:part');
+      expect(server.counts.connect).toBe(connections);
+      expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(original);
+      const restored = await menu(['Cancel']);
+      expect(restored.commands).toContain('skill:part');
+      expect(server.counts.connect).toBeGreaterThan(connections);
+      expect(readFileSync(join(agent, 'settings.json'), 'utf8')).toBe(global);
+      expect(readFileSync(join(agent, 'mcp.json'), 'utf8')).toBe(globalMcp);
+    });
+  } finally {
+    await server.close();
+  }
+}, 120_000);
 
 test('ordinary Pi saves grouped choices privately and restores them only in the same worktree', async () => {
   const server = mcpServer();

@@ -36,11 +36,27 @@ Use `/context status` to compare the active model with the saved one.
 
 - **Apply** changes this session. **Cancel** discards the draft.
 - **Save for project** applies and saves the complete draft, including earlier session changes.
-  Check the project path and model before confirmation. If another session saves first, reload and review again.
+  Check the project path, files and model before confirmation. If another session saves first, reload and review again.
 - Restore individual choices to undo a change. **Settings → Reset to Pi defaults** stages removal of all overrides,
   including the compaction model. Save to make the reset permanent.
+
+### Project startup
+
+Start Pi at the trusted project root. **Save for project** writes package filters to `.pi/settings.json`
+and configured server overrides to `.pi/mcp.json`. A user-level server needs only `{"enabled": false}`.
+Pi keeps its connection details in your agent directory. Package filters can include local paths.
+Review these files before sharing them. Restart Pi in the same folder to use the overrides.
+
+An existing private filter does not change startup automatically. Open `/context` and select **Save for project** to migrate it.
+Outside a trusted project root, saves are private only. Return to the trusted root to remove a managed startup override.
+Pi reads native files from its launch folder, not from a parent worktree.
+
+Individual tool, skill, prompt, extension and theme choices stay private. So do temporary packages,
+servers registered only by extensions, and the compaction model. **Apply** never unloads code or stops a connection.
+
+### Private preferences
 
 Personal preferences live under `~/.pi/agent/pi-context/` or the selected Pi agent directory.
 The file name is a hash of the Git worktree root. Outside Git, the nearest folder with
 `.pi/settings.json` defines the project. Otherwise Pi uses the launch folder.
-The file stores hashed resource keys and, when selected, the provider/model ID. It contains no provider credentials.
+The file stores hashed resource keys, undo information for startup overrides and the selected provider/model ID. It contains no provider credentials.
