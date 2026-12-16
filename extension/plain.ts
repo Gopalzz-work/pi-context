@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, SourceInfo, ToolInfo } from '@earendil-works/pi-coding-agent';
-import { getAgentDir } from '@earendil-works/pi-coding-agent';
+import { DynamicBorder, getAgentDir, getSelectListTheme, keyHint } from '@earendil-works/pi-coding-agent';
+import { Container, SelectList, Text } from '@earendil-works/pi-tui';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { describeModel, pickModel, registerCompaction, type Selection } from './compaction.ts';
@@ -174,6 +175,34 @@ function stageTrim(rows: Row[], draft: Choices, targets: string[]) {
   return true;
 }
 
+function pickResource(ctx: ExtensionCommandContext, title: string, options: string[], index: number) {
+  return ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
+    const list = new SelectList(options.map(value => ({ value, label: value })), 10, getSelectListTheme());
+    list.setSelectedIndex(index);
+    list.onSelect = item => done(item.value);
+    list.onCancel = () => done(undefined);
+
+    const panel = new Container();
+    panel.addChild(new DynamicBorder());
+    panel.addChild(new Text(theme.fg('accent', theme.bold(title)), 1, 1));
+    panel.addChild(list);
+    panel.addChild(new Text(`↑↓ navigate  ${keyHint('tui.select.confirm', 'select')}  ${keyHint('tui.select.cancel', 'cancel')}`, 1, 1));
+    panel.addChild(new DynamicBorder());
+    return {
+      capturesViewportInput: list.capturesViewportInput,
+      render: width => panel.render(width),
+      invalidate: () => panel.invalidate(),
+      handleInput(data) {
+        // Keep the shortcuts from Pi's standard extension picker.
+        if (data === 'j') list.handleInput('\x1b[B');
+        else if (data === 'k') list.handleInput('\x1b[A');
+        else list.handleInput(data === '\n' ? '\r' : data);
+        tui.requestRender();
+      },
+    };
+  }, { blocked: { kind: 'question', message: title.split('\n')[0] } });
+}
+
 async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], current: Choices,
   currentModel: Selection, args: string, store?: Store) {
   const { ui } = ctx;
@@ -192,6 +221,8 @@ async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], curren
   }
   let group: Group | undefined;
   let search: string | undefined;
+  // A toggle changes labels and the Apply/Save prefix, but not the order within navigation.
+  let navigationIndex: number | undefined;
   for (;;) {
     const categories = groups.map(name => `${name} (${rows.filter(row => row.group === name).length})`);
     const modelLabel = `Compaction model · ${describeModel(compactionModel)}${compactionModel === currentModel ? '' : ' *'}`;
@@ -211,7 +242,13 @@ async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], curren
     const hint = group ? hints[group] : 'Choose a group or search across groups.';
     const note = group === 'Themes' && ctx.mode !== 'tui' ? 'Themes are available in interactive Pi.' : hint;
     const filter = search === undefined ? '' : ` · ${items.length} matches`;
-    const selected = await ui.select(`${title}${filter}\n${note}`, [...controls, ...navigation]);
+    const prompt = `${title}${filter}\n${note}`;
+    const options = [...controls, ...navigation];
+    const index = navigationIndex === undefined ? 0 : controls.length + navigationIndex;
+    const selected = inside && ctx.mode === 'tui'
+      ? await pickResource(ctx, prompt, options, index)
+      : await ui.select(prompt, options);
+    navigationIndex = undefined;
     if (selected === 'Cancel' || (!selected && !inside)) return;
     if (!selected || selected === 'Back') {
       if (search === undefined) group = undefined;
@@ -255,11 +292,13 @@ async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], curren
       }
     } else if (selected === `Apply (${pending}) · this session`) return { draft, compactionModel };
     else if (selected === 'Enable all' || selected === 'Disable all') {
+      navigationIndex = navigation.indexOf(selected);
       for (const row of items) change(draft, row, selected === 'Enable all');
     } else if (categories.includes(selected)) group = groups[categories.indexOf(selected)];
     else {
       const row = items[labels.indexOf(selected)];
       if (!row) continue;
+      navigationIndex = navigation.indexOf(selected);
       if (row.readonly) ui.notify(hints[row.group], 'info');
       else if (!allowed(row, draft)) ui.notify('Enable the parent first.', 'warning');
       else if (row.group === 'Themes') {
