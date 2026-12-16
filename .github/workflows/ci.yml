@@ -52,5 +52,7 @@ jobs:
           "PI_TEST_PACKAGE=$pkg" >> $env:GITHUB_ENV
           "$hostDir/node_modules/.bin" >> $env:GITHUB_PATH
 
-      - run: bun tests/typecheck.ts
-      - run: bun test tests/integration
+      - name: Type-check the extension against the Pi host
+        run: bun tests/typecheck.ts
+      - name: Run offline integration tests
+        run: bun test tests/integration

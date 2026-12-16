@@ -3,6 +3,12 @@
 Choose which tools and skills Pi sees and which model summarizes long conversations.
 This is a plain Pi **1.10.0** extension. No separate launcher or build is required.
 
+## Requirements
+
+Pi **1.10.0** loads the TypeScript extension directly. You don't need Bun or a
+compiler to use it. The tagged alpha includes an older launcher; use the plain
+Pi files from this checkout together.
+
 ## Install
 
 Copy these files from `extension/` into `~/.pi/agent/extensions/pi-context/`:
@@ -52,3 +58,25 @@ To remove a package's commands or stop an MCP connection at startup:
 
 See [configuration](docs/configuration.md), [compatibility](docs/compatibility.md) and
 [offline verification](docs/verification.md).
+
+## Build and test
+
+There is no build step. For development, use Node.js 22.19 or later, Pi 1.10.0,
+Bun, TypeScript (`tsc` on PATH) and Node type declarations. If Pi is installed
+outside the default location, set `PI_TEST_PACKAGE` to the absolute path of the
+Pi package that contains `package.json` and `dist/`.
+
+Run from the repository root:
+
+```sh
+bun tests/typecheck.ts
+bun test tests/integration
+```
+
+The tests use temporary projects and loopback servers, not your provider account.
+See [Contributing](CONTRIBUTING.md) for the test environment and
+[Architecture](docs/architecture.md) for the module map.
+
+## License
+
+[MIT](LICENSE).
