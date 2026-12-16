@@ -14,9 +14,7 @@ function projectRoot(cwd: string) {
   let fallback: string | undefined;
   for (let dir = start; ; dir = dirname(dir)) {
     if (existsSync(join(dir, '.git'))) return dir;
-    // The global ~/.pi directory is not a project marker.
-    if (!fallback && ['settings.json', 'context.json', 'context.local.json'].some(name =>
-      existsSync(join(dir, '.pi', name)))) fallback = dir;
+    if (!fallback && existsSync(join(dir, '.pi', 'settings.json'))) fallback = dir;
     if (dirname(dir) === dir) return fallback ?? start;
   }
 }
@@ -25,9 +23,14 @@ function read(file: string) {
   return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 }
 
-function decode(text: string | undefined): Choices {
+export function validModelId(value: unknown): value is string {
+  return typeof value === 'string' && /^[^/]+\/.+$/u.test(value) &&
+    ![...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+
+function decode(text: string | undefined) {
   const choices: Choices = new Map();
-  if (text === undefined) return choices;
+  if (text === undefined) return { choices, compactionModel: undefined };
   const data: unknown = JSON.parse(text);
   if (!data || typeof data !== 'object' || !('version' in data) || data.version !== 1 ||
       !('choices' in data) || !Array.isArray(data.choices)) throw Error('Invalid preferences');
@@ -38,18 +41,23 @@ function decode(text: string | undefined): Choices {
     }
     choices.set(item[0], item[1]);
   }
-  return choices;
+  const compactionModel = 'compactionModel' in data ? data.compactionModel : undefined;
+  if (compactionModel !== undefined && !validModelId(compactionModel)) throw Error('Invalid compaction model');
+  return { choices, compactionModel };
 }
 
 export function preferences(agent: string, cwd: string) {
   const root = projectRoot(cwd);
   const file = join(agent, 'pi-context', `${key(root)}.json`);
   let revision = read(file);
-  const saved = decode(revision);
+  const state = decode(revision);
+  const saved = state.choices;
   return {
     root, saved,
-    save(choices: Choices) {
-      const next = JSON.stringify({ version: 1, choices: [...choices] }) + '\n';
+    get compactionModel() { return state.compactionModel; },
+    save(choices: Choices, compactionModel?: string) {
+      if (compactionModel !== undefined && !validModelId(compactionModel)) throw Error('Invalid compaction model');
+      const next = `${JSON.stringify({ version: 1, choices: [...choices], compactionModel })}\n`;
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       // Exclusive creation also serializes two Pi sessions saving the same project.
       const temp = `${file}.tmp`;
@@ -62,6 +70,7 @@ export function preferences(agent: string, cwd: string) {
         throw error;
       }
       revision = next;
+      state.compactionModel = compactionModel;
       if (choices !== saved) {
         saved.clear();
         for (const [id, state] of choices) saved.set(id, state);

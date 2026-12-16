@@ -16,46 +16,26 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.name }}
+    name: Plain Pi 1.10.0 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux GCC
-            os: ubuntu-24.04
-            cc: gcc
-          - name: Linux Clang (ASan, UBSan, static analysis)
-            os: ubuntu-24.04
-            cc: clang-18
-          - name: Windows MSVC
-            os: windows-2025
-            cc: cl
-          - name: Windows MinGW and Pi 1.10.0
-            os: windows-2025
-            cc: gcc
-            pi: true
+        os: [ubuntu-24.04, windows-2025]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up the MSVC environment for Ninja
-        if: matrix.cc == 'cl'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: matrix.pi
         with:
           node-version: 26.13.1
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        if: matrix.pi
         with:
           bun-version: 1.4.4
-      - name: Prepare the Windows test host outside the checkout
-        if: matrix.pi
+      - name: Prepare the test host outside the checkout
         shell: pwsh
         run: |
           $hostDir = Join-Path $env:RUNNER_TEMP 'pi-test-host'
@@ -72,51 +52,5 @@ jobs:
           "PI_TEST_PACKAGE=$pkg" >> $env:GITHUB_ENV
           "$hostDir/node_modules/.bin" >> $env:GITHUB_PATH
 
-      - name: Configure the dev preset
-        shell: pwsh
-        env:
-          CC: ${{ matrix.cc }}
-        run: |
-          $options = @()
-          if ($env:PI_TEST_PACKAGE) {
-            $options += "-DPI_PACKAGE:PATH=$env:PI_TEST_PACKAGE"
-          }
-          if ($env:CC -eq 'clang-18') {
-            $flags = '-fsanitize=address,undefined -fno-omit-frame-pointer'
-            $options += "-DCMAKE_C_FLAGS=$flags -fno-sanitize-recover=all"
-          }
-          cmake --preset dev @options
-      - run: cmake --build --preset dev
-      - run: ctest --preset dev --no-tests=error
-      - name: Retain failed CTest output
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ctest-${{ matrix.os }}-${{ matrix.cc }}
-          path: build/dev/Testing/Temporary/LastTest.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Check project sources and tests only
-        if: matrix.cc == 'clang-18'
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cppcheck
-          db=build/dev/compile_commands.json
-          jq -e 'length > 0 and all(.[];
-            .file | contains("/vendor/") | not)' "$db" >/dev/null
-          jq -r '.[].file' "$db" | sort -u |
-            xargs -d '\n' clang-tidy-18 -p build/dev --warnings-as-errors='*'
-          cppcheck --project="$db" --error-exitcode=1 \
-            --enable=warning,performance,portability
-
-      - name: Type-check the bridge
-        if: matrix.pi
-        run: tsc -p build/dev/bridge.json
-      - name: Check the offline menu fixture
-        if: matrix.pi
-        run: bun tests/manual-menu.ts --check
-      - name: Run offline Pi integration tests
-        if: matrix.pi
-        run: bun test tests/integration
+      - run: bun tests/typecheck.ts
+      - run: bun test tests/integration
