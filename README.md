@@ -6,14 +6,17 @@ The compatibility target is Pi **1.10.0**. Other builds are not verified.
 
 ## Use with plain Pi
 
-No build or launcher is required. Copy `extension/index.ts` and `extension/menu.ts` into
-`~/.pi/agent/extensions/pi-context/`. Start `pi` or run `/reload`. To try it from a trusted
-checkout without installing it, run `pi -e ./extension/index.ts`.
+No build or launcher is required. Copy the four files from `extension/` into
+`~/.pi/agent/extensions/pi-context/`: `index.ts`, `menu.ts`, `plain.ts` and `preferences.ts`.
+Start `pi` or run `/reload`. To try a trusted checkout without installing it, run `pi -e ./extension/index.ts`.
 
-Open **/context**. Select tools to toggle them. Search narrows the list without losing selections.
-Choose **Apply** once, or **Cancel** to discard all changes. **/context status** lists active tools.
-This changes the current session only. It does not write project files or control what starts.
-Inactive codemode and deferred tools can still run.
+Open **/context**. Choose Packages, Extensions, Skills, MCP Servers, Tools, Prompts or Themes.
+Use Search to find a resource. Toggle individual items or select Enable all or Disable all in a group.
+Choose **Apply** for this session, **Save for project** for future sessions too, or **Cancel** to discard edits.
+Use **/context status** to list active tools. See [plain Pi preferences](docs/configuration.md#plain-pi).
+
+These filters do not prevent startup. Use `/mcp` to control server connections and `pi config` to
+change which extensions load. Plain Pi does not enforce the optional managed launcher's configuration.
 
 ## Optional managed launch: build
 

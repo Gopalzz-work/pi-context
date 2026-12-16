@@ -29,8 +29,10 @@ CI does not run Linux Pi or the manual menu checks. A passing workflow is not re
 
 ### Manual menu procedure
 
-In a trusted checkout, run `pi -e ./extension/index.ts`. Use `/context` to toggle two tools.
-Cancel and check `/context status`. Repeat with Apply and check that both states changed. Exit without sending prompts.
+In a trusted checkout, run `pi -e ./extension/index.ts` or start `pi` with the extension installed.
+Open `/context`, check the seven groups, select Tools and toggle two entries. Cancel and check
+`/context status`. Repeat with Apply and check that both states changed. Under Themes, apply
+a different theme and verify that the global theme setting does not change. Exit without sending prompts.
 
 For the optional managed path, run `bun tests/manual-menu.ts` in a real terminal. The helper creates a temporary home, project,
 agent directory and loopback provider. It launches from a nested folder. It deletes the temporary data on exit.

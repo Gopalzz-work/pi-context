@@ -45,12 +45,32 @@ do not publish it. See [compatibility](compatibility.md) for limits.
 ## Plain Pi
 
 With the [extension installed](../README.md#use-with-plain-pi), run `pi` and open `/context`.
-Select a tool to toggle its active state. An asterisk marks a change. Select it again to undo.
-Search keeps your other selections. Apply changes the active list once for this session.
-Cancel discards the list. Use `/context status` to see the active tools.
+Choose a group or use Search. Select items to toggle them. An asterisk marks a staged edit.
+Enable all and Disable all affect the current group members. A parent filter takes precedence
+over individual choices. Back keeps the draft. Refresh updates the inventory, for example after
+an MCP server connects. The token estimate counts approximately one token per four UTF-8 bytes
+of selected full tool schemas. It is not a provider usage measurement.
 
-This menu does not enforce project restrictions. It cannot prevent extensions or servers from starting.
-Pi can still call inactive deferred and codemode tools. The rest of this guide describes managed sessions.
+- **Apply** changes this session. **Cancel** discards the draft. **Save for project** also restores
+  the choices when Pi starts or reloads here. Review the project path before confirming.
+- **Settings → Reset to Pi defaults** stages removal of the overrides. Save to make this permanent.
+  Use `/context status` to see active tools and override counts.
+- Personal preferences live under `~/.pi/agent/pi-context/` (or the selected Pi agent directory).
+  Files use a hash of the Git worktree root. Outside Git, the nearest folder with `.pi/settings.json`,
+  `.pi/context.json` or `.pi/context.local.json` defines the project. Otherwise Pi uses the launch folder.
+  The extension does not edit these files. If another session saves first, reload and review your changes.
+
+Package filters cover known tools, skills and prompt templates. Extension and MCP filters cover
+registered tools, including calls through Pi's nested tool API. Indirect tools can remain visible
+in discovery. Skills are removed from the next structured prompt. Disabled skill and template
+commands are intercepted before expansion. Their autocomplete entries can remain visible.
+Themes use the interactive UI. Select one theme rather than toggling a whole group.
+
+The inventory uses Pi's reported sources and commands. Extensions with no commands or tools
+may not appear. Entries without controllable resources are view only. Filters cannot unload code,
+stop hooks, grant trust or prevent a connection. Use `/mcp` for connections or `pi config` and
+a restart for startup changes. Plain preferences are separate from managed restrictions.
+The rest of this guide describes managed sessions.
 
 ## Managed editor
 
