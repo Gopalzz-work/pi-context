@@ -1,2 +1,6 @@
 /build/
 /.pi/context.local.json
+/.pi/settings.json
+/.pi/mcp.json
+/.pi/settings.json.tmp
+/.pi/mcp.json.tmp
