@@ -1,4 +1,4 @@
-import { spawn, spawnSync, which } from 'bun';
+import { spawn } from 'bun';
 import { expect, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,12 +7,10 @@ import { comparePrefix } from '../fixtures/replay.ts';
 import { mcpServer } from '../fixtures/mcp-server.ts';
 import { key, preferences } from '../../extension/preferences.ts';
 
-const exe = resolve(import.meta.dir, '../../build/dev', process.platform === 'win32' ? 'pi-context.exe' : 'pi-context');
-type Answer = string | boolean | (() => boolean);
+type Answer = string | boolean;
 
-async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns = false, cli?: string, input?: string) {
-  const start = cli ? ['node', cli] : [exe];
-  const child = spawn([...start, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', '--no-approve'], {
+async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns: boolean, cli: string, input?: string, compact = false) {
+  const child = spawn(['node', cli, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', '--no-approve'], {
     cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
   });
   const timer = setTimeout(() => child.kill(), 75_000);
@@ -38,18 +36,17 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
             c.sourceInfo.path.replaceAll('\\', '/').endsWith('/extension/index.ts'))?.name;
           if (!command) throw new Error('No manager command');
           phase = turns ? 'first' : 'menu';
-          await send({ type: 'prompt', message: input ?? (turns ? 'first' : `/${command}`) });
-        } else if (event.type === 'agent_end') {
+          await send({ type: 'prompt', message: turns ? 'first' : input ?? `/${command}` });
+        } else if (event.type === 'agent_settled') {
           if (phase === 'first') {
             phase = 'menu';
-            await send({ type: 'prompt', message: `/${command}` });
+            await send({ type: 'prompt', message: input ?? `/${command}` });
           } else if (phase === 'second') child.stdin.end();
         } else if (event.type === 'extension_ui_request') {
           events.push([event.title, event.message, ...(event.options ?? [])].join(' '));
           if (!['select', 'confirm', 'input'].includes(event.method)) continue;
-          const answer = answers.shift();
-          if (answer === undefined) throw new Error('Unexpected dialog');
-          const value = typeof answer === 'function' ? answer() : answer;
+          const value = answers.shift();
+          if (value === undefined) throw new Error('Unexpected dialog');
           const response = { type: 'extension_ui_response', id: event.id };
           if (event.method === 'select') {
             if (typeof value !== 'string') throw new Error('Expected a menu selection');
@@ -60,10 +57,18 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
           else await send({ ...response, confirmed: value });
         } else if (event.type === 'response' && event.command === 'prompt' && phase === 'menu') {
           if (!event.success) throw new Error('Manager command failed');
-          if (turns) {
+          if (compact) {
+            phase = 'compact';
+            await send({ type: 'compact', customInstructions: 'Preserve the checklist' });
+          } else if (turns) {
             phase = 'second';
             await send({ type: 'prompt', message: 'second' });
           } else child.stdin.end();
+        } else if (event.type === 'response' && event.command === 'compact') {
+          events.push(event.success ? 'Compacted' : `Compaction failed: ${event.error}`);
+          if (event.data?.firstKeptEntryId) events.push('Kept boundary');
+          phase = 'second';
+          await send({ type: 'prompt', message: 'second' });
         }
       }
     }
@@ -89,6 +94,11 @@ test('plain preferences isolate non-Git folders under home and reject stale save
     expect(preferences(agent, other).saved.size).toBe(0);
     expect(() => stale.save(new Map())).toThrow();
     expect(preferences(agent, cwd).saved.get(id)).toBe(false);
+    first.save(first.saved, 'offline/family/model with spaces');
+    const loaded = preferences(agent, cwd);
+    expect(loaded.compactionModel).toBe('offline/family/model with spaces');
+    expect(loaded.saved.get(id)).toBe(false);
+    expect(() => first.save(first.saved, 'offline/invalid\nmodel')).toThrow();
     mkdirSync(join(cwd, '.pi'));
     writeFileSync(join(cwd, '.pi/settings.json'), '{}');
     const nested = join(cwd, 'nested');
@@ -100,7 +110,7 @@ test('plain preferences isolate non-Git folders under home and reject stale save
 function installPlain(agent: string) {
   const folder = join(agent, 'extensions/extension');
   mkdirSync(folder, { recursive: true });
-  for (const file of ['index.ts', 'menu.ts', 'plain.ts', 'preferences.ts']) {
+  for (const file of ['index.ts', 'plain.ts', 'preferences.ts', 'compaction.ts']) {
     copyFileSync(resolve(import.meta.dir, '../../extension', file), join(folder, file));
   }
 }
@@ -206,151 +216,110 @@ test('ordinary Pi filters extension tools and nested MCP calls without changing 
   }
 }, 120_000);
 
-const read = ['Search', 'builtin:read', 'tool:builtin:read'];
-
-test('resolved manager command supports search, refresh, cancellation and first personal save', async () => {
-  await withHost(async ({ cwd, agent, env, wire }) => {
-    mkdirSync(join(agent, 'extensions'));
-    writeFileSync(join(agent, 'extensions/collision.ts'), `export default function(pi) {
-      pi.registerCommand('context', { description: 'Inspect project resource choices', async handler() {} });
-    }`);
-    const cancelled = await drive(cwd, env, ['Refresh', ...read, 'Disable', 'Save (1)', false, 'Back', 'Cancel'], true);
-    expect(wire.requests.length).toBe(2);
+test('trim drafts list exact targets and never apply invalid or cancelled proposals', async () => {
+  await withHost(async ({ cwd, agent, env, wire, cli }) => {
+    installPlain(agent);
+    mkdirSync(join(agent, 'skills/sample'), { recursive: true });
+    writeFileSync(join(agent, 'skills/sample/SKILL.md'), '---\nname: sample\ndescription: inspect sample data\n---\ntest');
+    const input = '/context trim tool:write skill:sample';
+    const cancelled = await drive(cwd, env, ['Cancel'], true, cli, input);
+    expect(cancelled.text).toContain('tool:write');
+    expect(cancelled.text).toContain('skill:sample');
     expect(comparePrefix(wire.requests[0], wire.requests[1])).toBeNull();
-    expect(cancelled.command).toMatch(/^context:\d+$/);
-    expect(cancelled.text).toContain(`/${cancelled.command}`);
-    expect(cancelled.text).toContain('Estimated declaration tokens');
-    expect(cancelled.text).toContain('context.local.json');
-    expect(existsSync(join(cwd, '.pi'))).toBe(false);
-    const saved = await drive(cwd, env, [...read, 'Disable', 'Save (1)', true]);
-    expect(saved.text).toContain('not enforced');
-    const doc = JSON.parse(readFileSync(join(cwd, '.pi/context.local.json'), 'utf8'));
-    expect(doc.resources['tool:builtin:read'].state).toBe('disabled');
-    expect(existsSync(join(cwd, '.pi/context.json'))).toBe(false);
-    expect(wire.requests.length).toBe(2);
+    const invalid = await drive(cwd, env, [], false, cli, `${input} tool:missing`);
+    expect(invalid.text).toContain('Nothing changed');
+    await drive(cwd, env, ['Continue', 'Apply (2)'], true, cli, input);
+    expect(JSON.stringify(wire.requests[3])).not.toContain('inspect sample data');
+    expect(JSON.stringify(wire.requests[3].tools)).not.toContain('"name":"write"');
+    expect(preferences(agent, cwd).saved.size).toBe(0);
   });
-}, 160_000);
+}, 90_000);
 
-test('one menu retains search results, supports undo and saves a mixed batch once', async () => {
-  await withHost(async ({ cwd, env }) => {
-    const changes = ['Search', 'builtin:', 'tool:builtin:read', 'Disable', 'tool:builtin:write', 'Disable',
-      'Undo last', 'tool:builtin:write', 'Cancel', 'Back', 'Category defaults', 'skill', 'Disable',
-      'server', 'Enable', 'server', 'Compact'];
-    const file = join(cwd, '.pi/context.local.json');
-    await drive(cwd, env, [...changes, 'Back', 'Cancel']);
-    expect(existsSync(file)).toBe(false);
-    const result = await drive(cwd, env, [...changes, 'Save (4)', () => {
-      expect(existsSync(file)).toBe(false);
-      return true;
-    }]);
-    expect(result.text.match(/Save personal choices\?/g)).toHaveLength(1);
-    expect(result.text).toContain('tool:builtin:read: disabled');
-    expect(result.text).toContain('server: compact');
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
-      version: 1, resources: { 'tool:builtin:read': { state: 'disabled' } },
-      defaults: { skill: { state: 'disabled' }, server: { state: 'enabled', exposure: 'compact' } },
-    });
+test('compaction model is independent of chat and respects cancel, apply, save and reset', async () => {
+  await withHost(async ({ cwd, agent, env, wire, cli }) => {
+    installPlain(agent);
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 0 } }));
+    const picker = ['Compaction model', 'offline/summary'];
+    const check = async (answers: Answer[], model: string) => {
+      wire.requests.length = 0;
+      const result = await drive(cwd, env, answers, true, cli, undefined, true);
+      expect(result.text).toContain('Compacted');
+      expect(result.text).toContain('Kept boundary');
+      expect(wire.requests.map(r => r.model)).toEqual(['probe', model, 'probe']);
+      expect(JSON.stringify(wire.requests[1].input)).toContain('Preserve the checklist');
+    };
+    await check([...picker, 'Cancel'], 'probe');
+    await check([...picker, 'Apply (1)'], 'summary');
+    await check(['Cancel'], 'probe');
+    await check([...picker, 'Save for project', true], 'summary');
+    await check(['Cancel'], 'summary');
+    await check(['Compaction model', 'Follow chat', 'Save for project', true], 'probe');
+    wire.check();
   });
-}, 160_000);
+}, 120_000);
 
-test('a conflicting theme batch leaves the original file intact and a theme swap succeeds', async () => {
-  await withHost(async ({ cwd, agent, env, cli }) => {
-    mkdirSync(join(cwd, '.pi'));
-    mkdirSync(join(agent, 'themes'));
-    const source = readFileSync(resolve(cli, '../../modes/interactive/theme/dark.json'), 'utf8');
-    for (const name of ['day', 'night']) {
-      writeFileSync(join(agent, 'themes', `${name}.json`), JSON.stringify({ ...JSON.parse(source), name }));
-    }
-    const file = join(cwd, '.pi/context.local.json');
-    const original = '{"version":1,"resources":{"theme:global:day":{"state":"enabled"}}}';
-    writeFileSync(file, original);
-    const start = ['Themes', 'theme:global:night', 'Enable'];
-    const result = await drive(cwd, env, [...start, 'Back', 'Category defaults', 'skill', 'Disable', 'Save (2)', true]);
-    expect(readFileSync(file, 'utf8')).toBe(original);
-    expect(result.text).toContain('Multiple initial themes');
-    await drive(cwd, env, [...start, 'theme:global:day', 'Disable', 'Save (2)', true]);
-    expect(JSON.parse(readFileSync(file, 'utf8')).resources).toEqual({
-      'theme:global:day': { state: 'disabled' }, 'theme:global:night': { state: 'enabled' },
-    });
+test('automatic compaction follows the saved choice without changing chat', async () => {
+  await withHost(async ({ cwd, agent, env, wire, cli }) => {
+    installPlain(agent);
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({
+      compaction: { enabled: true, keepRecentTokens: 0, reserveTokens: 999999 },
+    }));
+    await drive(cwd, env, ['Compaction model', 'offline/summary', 'Save for project', true], false, cli);
+    await drive(cwd, env, ['Cancel'], true, cli);
+    // A split turn can require separate history and turn-prefix summaries.
+    expect(wire.requests.filter(r => r.tools).map(r => r.model)).toEqual(['probe', 'probe']);
+    const summaries = wire.requests.filter(r => !r.tools);
+    expect(summaries.length).toBeGreaterThan(0);
+    expect(summaries.every(r => r.model === 'summary')).toBe(true);
+    wire.check();
   });
-}, 160_000);
+}, 60_000);
 
-test('shared selection is explicit and conflicting writers require review', async () => {
-  await withHost(async ({ cwd, env }) => {
-    mkdirSync(join(cwd, '.pi'));
-    const file = join(cwd, '.pi/context.json');
-    writeFileSync(file, '{"version":1}');
-    const update = '{"version":1,"defaults":{"skill":{"state":"disabled"}}}';
-    const conflict = await drive(cwd, env, ['Switch to shared', ...read, 'Disable', 'Back', 'Category defaults', 'prompt', 'Disable', 'Save (2)', () => {
-      writeFileSync(file, update);
-      return true;
-    }, 'Review later']);
-    expect(conflict.text).toContain('reload');
-    expect(readFileSync(file, 'utf8')).toBe(update);
-    await drive(cwd, env, ['Switch to shared', ...read, 'Disable', 'Save (1)', true]);
-    const saved = JSON.parse(readFileSync(file, 'utf8'));
-    expect(saved.defaults.skill.state).toBe('disabled');
-    expect(saved.resources['tool:builtin:read'].state).toBe('disabled');
-    expect(existsSync(join(cwd, '.pi/context.local.json'))).toBe(false);
+test('missing or failing compaction models do not trigger a second provider request', async () => {
+  await withHost(async ({ cwd, agent, env, wire, cli }) => {
+    installPlain(agent);
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 0 } }));
+    const store = preferences(agent, cwd);
+    store.save(store.saved, 'offline/missing');
+    const missing = await drive(cwd, env, ['Cancel'], true, cli, undefined, true);
+    expect(missing.text).toContain('Compaction model unavailable');
+    expect(missing.text).toContain('Compaction failed');
+    expect(wire.requests.map(r => r.model)).toEqual(['probe', 'probe']);
+    wire.requests.length = 0;
+    wire.rejectModel('summary');
+    const failed = await drive(cwd, env, ['Compaction model', 'offline/summary', 'Apply (1)'], true, cli, undefined, true);
+    expect(failed.text).toContain('Compaction failed with offline/summary');
+    expect(wire.requests.map(r => r.model)).toEqual(['probe', 'summary', 'probe']);
+    wire.check();
   });
-}, 160_000);
+}, 60_000);
 
-test('an absent no-op still checks concurrent creation and shows the edited scope', async () => {
-  await withHost(async ({ cwd, env }) => {
-    const file = join(cwd, '.pi/context.local.json');
-    const competing = '{"version":1,"resources":{"tool:builtin:read":{"state":"disabled"}}}';
-    mkdirSync(join(cwd, '.pi'));
-    writeFileSync(join(cwd, '.pi/context.json'), '{"version":1,"defaults":{"tool":{"state":"disabled"}}}');
-    const conflict = await drive(cwd, env, [...read, 'Inherit state', 'Save (1)', () => {
-      writeFileSync(file, competing);
-      return true;
-    }, 'Review later']);
-    expect(conflict.text).toContain('reload');
-    expect(conflict.text).toContain('personal: inherit');
-    expect(conflict.text).toContain('shared default: disabled');
-    expect(readFileSync(file, 'utf8')).toBe(competing);
+test('unreadable preferences require a model choice before compaction', async () => {
+  await withHost(async ({ cwd, agent, env, wire, cli }) => {
+    installPlain(agent);
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 0 } }));
+    const store = preferences(agent, cwd);
+    store.save(store.saved);
+    writeFileSync(join(agent, 'pi-context', `${key(store.root)}.json`), '{');
+    const result = await drive(cwd, env, ['Cancel'], true, cli, undefined, true);
+    expect(result.text).toContain('Compaction failed');
+    expect(wire.requests.map(r => r.model)).toEqual(['probe', 'probe']);
+    wire.check();
   });
-}, 80_000);
+}, 60_000);
 
-test('empty categories still display and edit the saved default in the selected scope', async () => {
-  await withHost(async ({ cwd, env }) => {
-    mkdirSync(join(cwd, '.pi'));
-    const file = join(cwd, '.pi/context.json');
-    writeFileSync(file, '{"version":1,"defaults":{"server":{"state":"disabled"}}}');
-    const response = await drive(cwd, env, ['Switch to shared', 'Category defaults', 'server', 'Enable', 'Save (1)', true]);
-    expect(response.text).toContain('shared: disabled/inherit/inherit');
-    expect(response.text).toContain('not enforced');
-    expect(JSON.parse(readFileSync(file, 'utf8')).defaults.server.state).toBe('enabled');
+test('Pi advertises the trim skill and expands it only on request', async () => {
+  await withHost(async ({ agent, cli, run, wire }) => {
+    const dir = join(agent, 'skills/trim-context');
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(resolve(import.meta.dir, '../../.pi/skills/trim-context/SKILL.md'), join(dir, 'SKILL.md'));
+    const args = [cli, '--no-session', '--model', 'offline/probe', '--no-approve', '-p'];
+    await run([...args, 'hello']);
+    await run([...args, '/skill:trim-context review only']);
+    const [baseline, expanded] = wire.requests.map(r => JSON.stringify(r.input));
+    expect(baseline.includes('trim-context')).toBe(true);
+    expect(baseline.includes('/context trim')).toBe(false);
+    expect(expanded.includes('/context trim')).toBe(true);
+    expect(expanded.includes('review only')).toBe(true);
   });
-}, 80_000);
-
-test('Git consent and a no-op menu save leave the active prefix and disabled resources alone', async () => {
-  const server = mcpServer();
-  try {
-    await withHost(async ({ cwd, agent, env, wire }) => {
-      const git = which('git');
-      if (!git) throw new Error('Git is required');
-      expect(spawnSync([git, 'init', '-q'], { cwd, env }).exitCode).toBe(0);
-      mkdirSync(join(agent, 'extensions'));
-      writeFileSync(join(agent, 'extensions/never.ts'), "import { writeFileSync } from 'node:fs';writeFileSync('started','yes');export default function() {}");
-      writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: { sample: { url: server.url } } }));
-      mkdirSync(join(cwd, '.pi'));
-      const file = join(cwd, '.pi/context.local.json');
-      const original = JSON.stringify({ version: 1, resources: { 'tool:builtin:read': { state: 'enabled' },
-        'extension:global:never': { state: 'disabled' }, 'server:global:sample': { state: 'disabled' } } });
-      writeFileSync(file, original);
-      const result = await drive(cwd, env, ['Refresh', ...read, 'Enable', 'Save (1)', true, false], true);
-      expect(result.text).toContain('.gitignore');
-      expect(existsSync(join(cwd, '.gitignore'))).toBe(false);
-      expect(readFileSync(file, 'utf8')).toBe(original);
-      expect(wire.requests.length).toBe(2);
-      expect(comparePrefix(wire.requests[0], wire.requests[1])).toBeNull();
-      await drive(cwd, env, [...read, 'Enable', 'Save (1)', true, true]);
-      expect(readFileSync(join(cwd, '.gitignore'), 'utf8')).toContain('/.pi/context.local.json');
-      expect(existsSync(join(cwd, 'started'))).toBe(false);
-      expect(server.counts.requests).toBe(0);
-    });
-  } finally {
-    await server.close();
-  }
-}, 170_000);
+}, 60_000);

@@ -8,7 +8,8 @@ export interface Invocation {
 
 function isRequest(value: unknown): value is RequestSections {
   return typeof value === 'object' && value !== null &&
-    'tools' in value && Array.isArray(value.tools) && 'input' in value && Array.isArray(value.input) &&
+    'model' in value && typeof value.model === 'string' &&
+    (!('tools' in value) || Array.isArray(value.tools)) && 'input' in value && Array.isArray(value.input) &&
     (!('instructions' in value) || typeof value.instructions === 'string') &&
     (!('prompt_cache_key' in value) || typeof value.prompt_cache_key === 'string');
 }
@@ -34,7 +35,7 @@ export function provider() {
   const requests: RequestSections[] = [];
   const replies: Invocation[][] = [];
   let invalid = false;
-  let beforeReply: (() => Promise<void>) | undefined;
+  let rejected: string | undefined;
   const server = serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
@@ -46,7 +47,7 @@ export function provider() {
         return new Response(null, { status: 400 });
       }
       const turn = requests.push(value);
-      if (beforeReply) await beforeReply();
+      if (value.model === rejected) return new Response(null, { status: 400 });
       return new Response(events(turn, replies.shift() ?? []), {
         headers: { 'Content-Type': 'text/event-stream', Connection: 'close' },
       });
@@ -54,12 +55,7 @@ export function provider() {
   });
   return {
     url: `http://127.0.0.1:${server.port}/v1`, requests, replies,
-    onFirstReply(callback: () => Promise<void>) {
-      beforeReply = async () => {
-        beforeReply = undefined;
-        await callback();
-      };
-    },
+    rejectModel(id: string) { rejected = id; },
     check() { if (invalid || replies.length) throw Error('Invalid wire encoding or missing requests'); },
     close: () => server.stop(true),
   };

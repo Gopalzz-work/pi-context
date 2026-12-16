@@ -1,6 +1,0 @@
-#define PC_GIT "@GIT_EXECUTABLE@"
-#define PC_NODE "@PI_NODE@"
-#define PC_SDK "@PI_SDK@"
-#define PC_NATIVE_BOOT "@CMAKE_CURRENT_SOURCE_DIR@/extension/native.mjs"
-#define PC_BOOT "@PI_BOOT@"
-#define PC_BRIDGE "@PI_BRIDGE@"

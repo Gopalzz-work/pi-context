@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, SourceInf
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { describeModel, pickModel, registerCompaction, type Selection } from './compaction.ts';
 import { key, preferences, type Choices } from './preferences.ts';
 
 const hints = {
@@ -44,8 +45,8 @@ function resource(group: 'Skills' | 'Prompts' | 'Tools', name: string, info: Sou
   const server = tool && serverName(tool);
   if (server) parents.push(key('server', server));
   if (tool && info.source !== 'builtin' && info.source !== 'sdk') parents.push(extensionId(info));
-  const source = server ?? (info.origin === 'package' ? packageName(info.source) :
-    info.source === 'builtin' ? 'built-in' : info.scope);
+  const scope = info.source === 'builtin' ? 'built-in' : info.scope;
+  const source = server ?? (info.origin === 'package' ? packageName(info.source) : scope);
   return { group, name, id: key(group, info.scope, info.path, name), parents, initial: true,
     detail: tool ? `${tool.exposure} · ${source}` : source };
 }
@@ -131,8 +132,9 @@ function inventory(pi: ExtensionAPI, ctx: ExtensionCommandContext, self: string,
     if (!['Packages', 'Extensions', 'MCP Servers'].includes(row.group)) continue;
     const count = counts.get(row.id) ?? 0;
     row.readonly = !count && row.group !== 'MCP Servers';
-    row.detail = count ? `${count} known ${row.group === 'Packages' ? 'resources' : 'tools'}` :
-      row.readonly ? 'startup only' : 'tools unknown · see /mcp';
+    const empty = row.readonly ? 'startup only' : 'tools unknown · see /mcp';
+    const unit = row.group === 'Packages' ? 'resources' : 'tools';
+    row.detail = count ? `${count} known ${unit}` : empty;
   }
   return list.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -151,56 +153,86 @@ function label(row: Row, draft: Choices, current: Choices) {
   const filter = row.indirect || ['Packages', 'Extensions', 'MCP Servers'].includes(row.group);
   const on = filter ? 'allowed' : 'active';
   const off = filter ? 'filtered' : 'inactive';
-  const state = !allowed(row, draft) ? 'blocked by parent' : enabled(row, draft) ? on : off;
+  const indicator = enabled(row, draft) ? on : off;
+  const state = allowed(row, draft) ? indicator : 'blocked by parent';
   const mark = draft.get(row.id) === current.get(row.id) ? '' : ' *';
   return `${row.name} · ${row.readonly ? 'view only' : state}${mark} · ${row.detail}`;
 }
 
-async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], current: Choices, store?: Store) {
+function stageTrim(rows: Row[], draft: Choices, targets: string[]) {
+  if (!targets.length) return false;
+  for (const target of targets) {
+    if (!/^(tool|skill):[\w.-]+$/.test(target) || target === 'skill:trim-context') return false;
+    const group = target.startsWith('tool:') ? 'Tools' : 'Skills';
+    const row = rows.find(item => item.group === group && item.name === target.slice(target.indexOf(':') + 1));
+    if (!row || !enabled(row, draft)) return false;
+    change(draft, row, false);
+  }
+  return true;
+}
+
+async function edit(ctx: ExtensionCommandContext, inventory: () => Row[], current: Choices,
+  currentModel: Selection, args: string, store?: Store) {
   const { ui } = ctx;
   const draft = new Map(current);
   let rows = inventory();
+  let compactionModel = currentModel;
+  if (args) {
+    const [action, ...targets] = args.split(/\s+/);
+    if (action !== 'trim' || !stageTrim(rows, draft, targets)) {
+      ui.notify('Expected trim with exact active tool:name or skill:name entries. Nothing changed.', 'warning');
+      return;
+    }
+    const review = await ui.select('Review filters before applying', ['Continue', 'Cancel', ...targets]);
+    if (review !== 'Continue') return;
+  }
   let group: Group | undefined;
   let search: string | undefined;
   for (;;) {
     const categories = groups.map(name => `${name} (${rows.filter(row => row.group === name).length})`);
-    const pending = differences(current, draft);
+    const modelLabel = `Compaction model · ${describeModel(compactionModel)}${compactionModel === currentModel ? '' : ' *'}`;
+    const pending = differences(current, draft) + Number(compactionModel !== currentModel);
     const controls = pending ? [`Apply (${pending}) · this session`] : [];
-    if (store && differences(store.saved, draft)) controls.push('Save for project');
+    if (store && (differences(store.saved, draft) || store.compactionModel !== compactionModel)) controls.push('Save for project');
     const items = rows.filter(row => (!group || row.group === group) && (search === undefined ||
       `${row.name} ${row.detail} ${row.group}`.toLowerCase().includes(search)));
     const inside = group || search !== undefined;
     const labels = inside ? items.map(row => `${label(row, draft, current)}${group ? '' : ` · ${row.group}`}`) : [];
     const bulk = group && group !== 'Themes' && search === undefined && items.some(r => !r.readonly);
     const navigation = inside ? ['Back', 'Search', ...(bulk ? ['Enable all', 'Disable all'] : []), 'Cancel', ...labels]
-      : [...categories, 'Search', 'Settings', 'Refresh', 'Cancel'];
+      : [...categories, modelLabel, 'Search', 'Settings', 'Refresh', 'Cancel'];
     const estimate = rows.reduce((n, r) => n + (r.tokens && enabled(r, draft) ? r.tokens : 0), 0);
     const title = `Context · ${group ?? 'Plain Pi'} · ${pending} staged\nEstimated full tool schemas: ~${estimate} tokens`;
-    const note = group === 'Themes' && ctx.mode !== 'tui' ? 'Themes are available in interactive Pi.' :
-      group ? hints[group] : 'Choose a group or search across groups.';
+    const hint = group ? hints[group] : 'Choose a group or search across groups.';
+    const note = group === 'Themes' && ctx.mode !== 'tui' ? 'Themes are available in interactive Pi.' : hint;
     const filter = search === undefined ? '' : ` · ${items.length} matches`;
     const selected = await ui.select(`${title}${filter}\n${note}`, [...controls, ...navigation]);
     if (selected === 'Cancel' || (!selected && !inside)) return;
     if (!selected || selected === 'Back') {
-      if (search !== undefined) search = undefined;
-      else group = undefined;
+      if (search === undefined) group = undefined;
+      else search = undefined;
     } else if (selected === 'Refresh') {
       rows = inventory();
     } else if (selected === 'Search') {
       const text = await ui.input('Filter by name or source');
       if (text !== undefined) search = text.trim().toLowerCase() || undefined;
+    } else if (selected === modelLabel) {
+      compactionModel = await pickModel(ctx, compactionModel);
     } else if (selected === 'Settings') {
       const option = await ui.select(`Project: ${store?.root ?? 'session only'}\nApply is temporary. Save restores choices on startup.`,
         ['Back', 'Reset to Pi defaults', 'Startup and reload help']);
-      if (option === 'Reset to Pi defaults') draft.clear();
-      if (option === 'Startup and reload help') ui.notify(`${hints.Extensions}\n${hints['MCP Servers']}\n${hints.Tools}`, 'info');
-    } else if (selected === 'Save for project' && store) {
-      if (await ui.confirm('Save personal preferences and apply?', `Project: ${store.root}\nThis does not change Pi startup or permissions.`)) {
-        store.save(draft);
-        ui.notify('Saved project preferences.', 'info');
-        return draft;
+      if (option === 'Reset to Pi defaults') {
+        draft.clear();
+        compactionModel = undefined;
       }
-    } else if (selected === `Apply (${pending}) · this session`) return draft;
+      if (option === 'Startup and reload help') ui.notify(`${hints.Extensions}\n${hints['MCP Servers']}\n${hints.Tools}`, 'info');
+    } else if (selected === 'Save for project' && store && compactionModel !== null) {
+      if (await ui.confirm('Save personal preferences and apply?', `Project: ${store.root}\nCompaction: ${describeModel(compactionModel)}\nThis does not change Pi startup or permissions.`)) {
+        store.save(draft, compactionModel);
+        ui.notify('Saved project preferences.', 'info');
+        return { draft, compactionModel };
+      }
+    } else if (selected === `Apply (${pending}) · this session`) return { draft, compactionModel };
     else if (selected === 'Enable all' || selected === 'Disable all') {
       for (const row of items) change(draft, row, selected === 'Enable all');
     } else if (categories.includes(selected)) group = groups[categories.indexOf(selected)];
@@ -221,6 +253,8 @@ export function plainContext(pi: ExtensionAPI, self: string) {
   let current: Choices = new Map();
   const originals: Choices = new Map();
   let initialTheme: string | undefined;
+  let compactionModel: Selection;
+  registerCompaction(pi, () => compactionModel);
 
   function selectTools(names: string[]) {
     const active = new Set(names);
@@ -269,8 +303,9 @@ export function plainContext(pi: ExtensionAPI, self: string) {
     try {
       store = preferences(getAgentDir(), ctx.cwd);
     } catch {
-      ctx.ui.notify('Cannot read project preferences. Saving is disabled for this session.', 'warning');
+      ctx.ui.notify('Cannot read preferences. Saving is disabled. Choose a model before compaction.', 'warning');
     }
+    compactionModel = store ? store.compactionModel : null;
     apply(ctx, new Map(store?.saved));
   });
   pi.on('before_agent_start', event => {
@@ -314,14 +349,17 @@ export function plainContext(pi: ExtensionAPI, self: string) {
     return { action: 'handled' };
   });
 
-  return async (ctx: ExtensionCommandContext, status: boolean) => {
-    if (!status) {
-      const draft = await edit(ctx, () => inventory(pi, ctx, self, originals, initialTheme), current, store);
-      if (!draft) return;
-      apply(ctx, draft);
+  return async (ctx: ExtensionCommandContext, args: string) => {
+    if (args !== 'status') {
+      const result = await edit(ctx, () => inventory(pi, ctx, self, originals, initialTheme),
+        current, compactionModel, args, store);
+      if (!result) return;
+      compactionModel = result.compactionModel;
+      apply(ctx, result.draft);
     }
     const names = pi.getActiveTools();
     ctx.ui.notify(`Active tools (${names.length}): ${names.join(', ') || 'none'}\n` +
-      `${current.size} overrides · ${store?.saved.size ?? 0} saved · startup unchanged`, 'info');
+      `${current.size} overrides · ${store?.saved.size ?? 0} saved · startup unchanged\n` +
+      `Compaction: ${describeModel(compactionModel)} · saved: ${store ? describeModel(store.compactionModel) : 'unavailable'}`, 'info');
   };
 }

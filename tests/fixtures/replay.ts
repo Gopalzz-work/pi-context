@@ -1,6 +1,7 @@
 export interface RequestSections {
+  model?: string;
   instructions?: string;
-  tools: unknown[];
+  tools?: unknown[];
   input: unknown[];
   prompt_cache_key?: string;
 }

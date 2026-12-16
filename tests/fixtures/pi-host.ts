@@ -1,5 +1,5 @@
 import { spawn, which } from 'bun';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,7 +19,7 @@ function createHost(root: string, wire: ReturnType<typeof provider>) {
   for (const dir of [agent, cwd]) mkdirSync(dir);
   writeFileSync(join(cwd, 'sample.txt'), 'synthetic reply');
   writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { offline: {
-    baseUrl: wire.url, api: 'openai-responses', apiKey: 'synthetic-only', models: [{ id: 'probe' }],
+    baseUrl: wire.url, api: 'openai-responses', apiKey: 'synthetic-only', models: [{ id: 'probe' }, { id: 'summary' }],
   } } }));
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec,
@@ -47,17 +47,15 @@ function createHost(root: string, wire: ReturnType<typeof provider>) {
       clearTimeout(timeout);
     }
   }
-  async function replay(name: string, bridge: boolean) {
+  async function replay(name: string, extension: boolean) {
     wire.requests.length = 0;
     const session = join(root, `${name}.jsonl`);
     const header = { type: 'session', version: 3, id: 'fixed-session', timestamp: '2026-01-01T00:00:00.000Z', cwd };
     writeFileSync(session, `${JSON.stringify(header)}\n`, { flag: 'wx' });
     wire.replies.push([{ name: 'read', args: { path: 'sample.txt' } }]);
     for (const phase of ['first', 'second', 'branch']) {
-      await run([fixture('session.mjs'), session, phase, ...(bridge ? [fixture('noop.mjs')] : [])]);
+      await run([fixture('session.mjs'), session, phase, ...(extension ? [fixture('../../extension/index.ts')] : [])]);
     }
-    const marker = join(cwd, 'loaded');
-    if (bridge ? readFileSync(marker, 'utf8') !== '111' : existsSync(marker)) throw Error('Unexpected bridge loads');
     return wire.requests.slice();
   }
   return { root, cwd, agent, env, wire, run, replay, cli: join(pkg, manifest.bin.pi) };

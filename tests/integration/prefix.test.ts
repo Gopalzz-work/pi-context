@@ -27,14 +27,14 @@ test('prefix boundary comes from the earlier request, not from a truncated candi
   expect(check({ prompt_cache_key: 'different' })?.section).toBe('prompt_cache_key');
 });
 
-test('native and no-op launches replay the same history after reconnect, resume and branch', async () => {
+test('native Pi and the extension replay the same history after reconnect, resume and branch', async () => {
   await withHost(async host => {
-    const run = async (name: string, bridge: boolean) => {
-      const requests = await host.replay(name, bridge);
+    const run = async (name: string, extension: boolean) => {
+      const requests = await host.replay(name, extension);
       expect(requests.length).toBe(4);
       const [first, result, resumed, branch] = requests;
       expect(Boolean(instructions(first))).toBe(true);
-      expect(first.tools.length).toBeGreaterThan(1);
+      expect(first.tools?.length).toBeGreaterThan(1);
       expect(Boolean(first.prompt_cache_key)).toBe(true);
       expect(JSON.stringify(result.input).includes('synthetic reply')).toBe(true);
       expect(comparePrefix(first, result)).toBeNull();
@@ -45,7 +45,7 @@ test('native and no-op launches replay the same history after reconnect, resume 
       return requests;
     };
     const native = await run('native', false);
-    for (const candidate of [await run('repeat', false), await run('managed', true)]) {
+    for (const candidate of [await run('repeat', false), await run('extension', true)]) {
       native.forEach((request, i) => {
         expect(comparePrefix(request, candidate[i])).toBeNull();
         expect(candidate[i].input.length).toBe(request.input.length);
