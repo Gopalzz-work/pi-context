@@ -5,11 +5,12 @@ import { join, resolve } from 'node:path';
 import { withHost } from '../fixtures/pi-host.ts';
 import { comparePrefix } from '../fixtures/replay.ts';
 import { mcpServer } from '../fixtures/mcp-server.ts';
+import { key, preferences } from '../../extension/preferences.ts';
 
 const exe = resolve(import.meta.dir, '../../build/dev', process.platform === 'win32' ? 'pi-context.exe' : 'pi-context');
 type Answer = string | boolean | (() => boolean);
 
-async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns = false, cli?: string) {
+async function drive(cwd: string, env: Record<string, string | undefined>, answers: Answer[], turns = false, cli?: string, input?: string) {
   const start = cli ? ['node', cli] : [exe];
   const child = spawn([...start, '--mode', 'rpc', '--no-session', '--model', 'offline/probe', '--no-approve'], {
     cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
@@ -37,7 +38,7 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
             c.sourceInfo.path.replaceAll('\\', '/').endsWith('/extension/index.ts'))?.name;
           if (!command) throw new Error('No manager command');
           phase = turns ? 'first' : 'menu';
-          await send({ type: 'prompt', message: turns ? 'first' : `/${command}` });
+          await send({ type: 'prompt', message: input ?? (turns ? 'first' : `/${command}`) });
         } else if (event.type === 'agent_end') {
           if (phase === 'first') {
             phase = 'menu';
@@ -75,16 +76,44 @@ async function drive(cwd: string, env: Record<string, string | undefined>, answe
   }
 }
 
+test('plain preferences isolate non-Git folders under home and reject stale saves', async () => {
+  await withHost(async ({ cwd, root }) => {
+    const agent = join(root, '.pi', 'agent');
+    mkdirSync(agent, { recursive: true });
+    const other = join(root, 'other');
+    mkdirSync(other);
+    const first = preferences(agent, cwd);
+    const stale = preferences(agent, cwd);
+    const id = key('sample');
+    first.save(new Map([[id, false]]));
+    expect(preferences(agent, other).saved.size).toBe(0);
+    expect(() => stale.save(new Map())).toThrow();
+    expect(preferences(agent, cwd).saved.get(id)).toBe(false);
+    mkdirSync(join(cwd, '.pi'));
+    writeFileSync(join(cwd, '.pi/settings.json'), '{}');
+    const nested = join(cwd, 'nested');
+    mkdirSync(nested);
+    expect(preferences(agent, nested).saved.get(id)).toBe(false);
+  });
+});
+
+function installPlain(agent: string) {
+  const folder = join(agent, 'extensions/extension');
+  mkdirSync(folder, { recursive: true });
+  for (const file of ['index.ts', 'menu.ts', 'plain.ts', 'preferences.ts']) {
+    copyFileSync(resolve(import.meta.dir, '../../extension', file), join(folder, file));
+  }
+}
+
 test('ordinary Pi loads the extension without a launcher and applies multiple toggles only on Apply', async () => {
   await withHost(async ({ cwd, agent, env, wire, cli }) => {
-    const folder = join(agent, 'extensions/extension');
-    mkdirSync(folder, { recursive: true });
-    for (const file of ['index.ts', 'menu.ts']) copyFileSync(resolve(import.meta.dir, '../../extension', file), join(folder, file));
-    const changes = ['read · active', 'Search', 'write', 'write · active'];
+    installPlain(agent);
+    const changes = ['Tools', 'read · active', 'Search', 'write', 'write · active'];
     await drive(cwd, env, [...changes, 'Cancel'], true, cli);
     expect(comparePrefix(wire.requests[0], wire.requests[1])).toBeNull();
     const result = await drive(cwd, env, [...changes, 'Apply (2)'], true, cli);
-    expect(result.text).toContain('Active tools');
+    for (const label of ['Packages', 'Extensions', 'Skills', 'MCP Servers', 'Tools', 'Prompts', 'Themes',
+      'Search', 'Settings', 'Estimated', 'Active tools']) expect(result.text).toContain(label);
     const before = JSON.stringify(wire.requests[2].tools);
     const after = JSON.stringify(wire.requests[3].tools);
     for (const name of ['read', 'write']) {
@@ -95,6 +124,87 @@ test('ordinary Pi loads the extension without a launcher and applies multiple to
     expect(existsSync(join(cwd, '.pi'))).toBe(false);
   });
 }, 160_000);
+
+test('ordinary Pi saves grouped choices privately and restores them only in the same worktree', async () => {
+  const server = mcpServer();
+  try {
+    await withHost(async ({ cwd, root, agent, env, wire, cli }) => {
+      installPlain(agent);
+      mkdirSync(join(cwd, '.git'));
+      const nested = join(cwd, 'nested');
+      mkdirSync(nested);
+      const other = join(root, 'other');
+      mkdirSync(other);
+      const settings = JSON.stringify({ packages: ['./extra'] });
+      writeFileSync(join(agent, 'settings.json'), settings);
+      writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: {
+        sample: { url: server.url, exposure: 'direct' },
+      } }));
+      for (const [base, name] of [[agent, 'alpha'], [join(agent, 'extra'), 'bravo']]) {
+        mkdirSync(join(base, 'skills', name), { recursive: true });
+        mkdirSync(join(base, 'prompts'), { recursive: true });
+        writeFileSync(join(base, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: select ${name}\n---\nbody`);
+        writeFileSync(join(base, 'prompts', `${name}.md`), `template ${name}`);
+      }
+      const result = await drive(nested, env, ['Skills', 'alpha', 'Back', 'Packages', 'extra', 'Back',
+        'MCP Servers', 'sample', 'Back', 'Tools', 'write · active', 'Back', 'Prompts', 'Disable all',
+        'Save for project', true], true, cli);
+      expect(result.text).toContain('Saved');
+      expect(result.text).toContain('Prompts (2)');
+      const check = (index: number, enabled: boolean) => {
+        const request = JSON.stringify(wire.requests[index]);
+        for (const needle of ['select alpha', 'select bravo', '"name":"write"', 'mcp__sample__pulse']) {
+          expect(request.includes(needle), needle).toBe(enabled);
+        }
+      };
+      check(0, true);
+      await drive(cwd, env, ['Prompts', 'Cancel'], true, cli);
+      check(2, false);
+      check(3, false);
+      for (const input of ['/alpha details', '/skill:bravo']) {
+        const blocked = await drive(cwd, env, [], false, cli, input);
+        expect(blocked.text).toContain('disabled in /context');
+      }
+      expect(wire.requests.length).toBe(4);
+      await drive(other, env, ['Refresh', 'Cancel'], true, cli);
+      check(4, true);
+      expect(readFileSync(join(agent, 'settings.json'), 'utf8')).toBe(settings);
+      expect(existsSync(join(cwd, '.pi'))).toBe(false);
+      expect(server.counts.call).toBe(0);
+    });
+  } finally {
+    await server.close();
+  }
+}, 160_000);
+
+test('ordinary Pi filters extension tools and nested MCP calls without changing startup', async () => {
+  const server = mcpServer();
+  try {
+    await withHost(async ({ cwd, agent, env, wire, cli, run }) => {
+      installPlain(agent);
+      copyFileSync(join(import.meta.dir, '../fixtures/probe-extension.ts'), join(agent, 'extensions/probe.ts'));
+      writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: {
+        sample: { url: server.url, exposure: 'codemode' },
+      } }));
+      const invoke = async () => {
+        wire.replies.push([{ name: 'codemode', args: { code: 'return await tools.mcp__sample__pulse({})' } }]);
+        await run([cli, '--no-session', '--no-approve', '--model', 'offline/probe', '-p', 'test']);
+        return JSON.stringify(wire.requests.at(-1)?.tools);
+      };
+      expect(await invoke()).toContain('"name":"allowed"');
+      expect(server.counts.call).toBe(1);
+      await drive(cwd, env, ['Extensions', 'probe.ts', 'Back', 'MCP Servers', 'Disable all', 'Save for project', true], false, cli);
+      expect(await invoke()).not.toContain('"name":"allowed"');
+      expect(server.counts.call).toBe(1);
+      expect(server.counts.connect).toBeGreaterThan(1);
+      await drive(cwd, env, ['Settings', 'Reset to Pi defaults', 'Save for project', true], false, cli);
+      expect(await invoke()).toContain('"name":"allowed"');
+      expect(server.counts.call).toBe(2);
+    });
+  } finally {
+    await server.close();
+  }
+}, 120_000);
 
 const read = ['Search', 'builtin:read', 'tool:builtin:read'];
 

@@ -8,7 +8,7 @@
 
 ### Added
 
-- Use `/context` in plain Pi to select multiple active tools for the current session without a launcher.
+- Group resources in plain Pi's `/context` menu. Apply session filters or save personal project preferences without a launcher.
 - Stage, undo and save several managed project choices together in one `/context` command.
 
 - Added the searchable editor, pending-restart status, declaration estimates, MCP exposure modes and replay checks.
